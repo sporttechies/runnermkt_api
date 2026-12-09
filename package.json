@@ -1,0 +1,29 @@
+{
+  "name": "@runnermkt/api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "RunnerMKT API: multivendor marketplace for sports apparel and equipment",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --watch src/app.js",
+    "start": "node src/app.js",
+    "migrate": "node scripts/migrate.js",
+    "create-owner": "node scripts/create-owner.js",
+    "test": "node --test",
+    "check-images": "node scripts/check-images.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cors": "^2.8.6",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.16.0",
+    "undici": "^7.30.5",
+    "zod": "^4.1.12"
+  }
+}

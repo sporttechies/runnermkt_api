@@ -1,0 +1,106 @@
+// The store's read-only catalogue (mounted at /api/public). No sign-in.
+// A product is visible only when it is published, its seller is approved and signed-in-able, and it has an active option.
+const { query } = require("../../config/db");
+const { HttpError } = require("../../shared/http-error");
+const { wrap, int } = require("../admin/util");
+
+const VISIBLE = `p.status = 'published' AND s.status = 'approved' AND a.account_status = 'active'
+  AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.active)`;
+const FROM = `FROM products p JOIN sellers s ON s.id = p.seller_id JOIN auth_accounts a ON a.id = s.account_id LEFT JOIN categories c ON c.id = p.category_id`;
+
+// Same rule for every list and the detail page: out of stock means every active option is counted and at zero.
+const AVAIL = `EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.active AND (NOT v.track_stock OR v.stock > 0))`;
+const CARD_COLS = `p.id, p.slug, p.name, p.brand, p.summary, p.currency, p.featured, p.published_at,
+  s.name AS seller_name, s.slug AS seller_slug, c.name AS category_name, c.slug AS category_slug,
+  (SELECT min(price_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active) AS price_from,
+  (SELECT max(compare_at_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active AND compare_at_cents > price_cents) AS compare_at,
+  (SELECT url FROM product_images i WHERE i.product_id = p.id ORDER BY i.sort_order, i.created_at LIMIT 1) AS image_url,
+  (SELECT url FROM product_images i WHERE i.product_id = p.id ORDER BY i.sort_order, i.created_at OFFSET 1 LIMIT 1) AS image_url_2,
+  ${AVAIL} AS in_stock`;
+
+const card = (r) => ({
+  id: r.id, slug: r.slug, name: r.name, brand: r.brand, summary: r.summary, currency: r.currency, featured: r.featured,
+  priceFromCents: r.price_from, compareAtCents: r.compare_at, imageUrl: r.image_url, hoverImageUrl: r.image_url_2, inStock: r.in_stock,
+  seller: { name: r.seller_name, slug: r.seller_slug }, category: r.category_slug ? { name: r.category_name, slug: r.category_slug } : null,
+});
+
+const categories = wrap(async (_req, res) => {
+  const { rows } = await query(
+    `SELECT c.slug, c.name, c.description, c.image_url,
+       (SELECT count(*)::int FROM products p JOIN sellers s ON s.id = p.seller_id JOIN auth_accounts a ON a.id = s.account_id WHERE p.category_id = c.id AND ${VISIBLE}) AS product_count
+       FROM categories c WHERE c.active ORDER BY c.sort_order, lower(c.name)`);
+  res.json({ data: rows.map((c) => ({ slug: c.slug, name: c.name, description: c.description, imageUrl: c.image_url, productCount: c.product_count })) });
+});
+
+const SORTS = {
+  newest: "p.published_at DESC NULLS LAST, p.id",
+  price_asc: "price_from ASC, p.id",
+  price_desc: "price_from DESC, p.id",
+  name: "lower(p.name), p.id",
+};
+
+const list = wrap(async (req, res) => {
+  const where = [VISIBLE], vals = [];
+  const p = (v) => (vals.push(v), `$${vals.length}`);
+  const q = String(req.query.q || "").trim().slice(0, 80);
+  if (q) { const l = p(`%${q.replace(/[%_\\]/g, "\\$&")}%`); where.push(`(p.name ILIKE ${l} OR p.brand ILIKE ${l} OR p.summary ILIKE ${l} OR s.name ILIKE ${l} OR EXISTS (SELECT 1 FROM unnest(p.tags) t WHERE t ILIKE ${l}))`); }
+  if (req.query.category) where.push(`c.slug = ${p(String(req.query.category).slice(0, 80))} AND c.active`);
+  if (req.query.seller) where.push(`s.slug = ${p(String(req.query.seller).slice(0, 80))}`);
+  if (req.query.featured === "1") where.push("p.featured");
+  if (req.query.inStock === "1") where.push(AVAIL);
+  const min = Number(req.query.min), max = Number(req.query.max);
+  if (Number.isFinite(min) && req.query.min !== "" && min > 0) where.push(`(SELECT min(price_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active) >= ${p(Math.round(min * 100))}`);
+  if (Number.isFinite(max) && req.query.max !== "" && max > 0) where.push(`(SELECT min(price_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active) <= ${p(Math.round(max * 100))}`);
+  const order = SORTS[String(req.query.sort)] || SORTS.newest;
+  const limit = int(req.query.limit, 24, 1, 60), page = int(req.query.page, 1, 1, 1000);
+  const total = (await query(`SELECT count(*)::int AS n ${FROM} WHERE ${where.join(" AND ")}`, vals)).rows[0].n;
+  const rows = (await query(`SELECT ${CARD_COLS} ${FROM} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ${limit} OFFSET ${(page - 1) * limit}`, vals)).rows;
+  res.set("Cache-Control", "public, max-age=15");
+  res.json({ total, page, pages: Math.max(1, Math.ceil(total / limit)), data: rows.map(card) });
+});
+
+const home = wrap(async (_req, res) => {
+  const run = (extra, order, n) => query(`SELECT ${CARD_COLS} ${FROM} WHERE ${VISIBLE} ${extra} ORDER BY ${order} LIMIT ${n}`);
+  const [featured, newest] = await Promise.all([run("AND p.featured", "p.published_at DESC NULLS LAST", 8), run("", "p.published_at DESC NULLS LAST", 8)]);
+  res.set("Cache-Control", "public, max-age=15");
+  res.json({ featured: featured.rows.map(card), newest: newest.rows.map(card) });
+});
+
+const detail = wrap(async (req, res) => {
+  const r = (await query(
+    `SELECT ${CARD_COLS}, p.description, p.tags, p.category_id, s.id AS seller_id, s.description AS seller_description, s.city AS seller_city, s.country AS seller_country, s.logo_url AS seller_logo
+       ${FROM} WHERE p.slug = $1 AND ${VISIBLE}`, [String(req.params.slug).slice(0, 120)])).rows[0];
+  if (!r) throw new HttpError(404, "This product isn't available");
+  const [variants, images, related] = await Promise.all([
+    query(`SELECT id, label, price_cents, compare_at_cents, stock, track_stock, low_stock_threshold FROM product_variants WHERE product_id = $1 AND active ORDER BY sort_order, created_at`, [r.id]),
+    query(`SELECT id, url, alt FROM product_images WHERE product_id = $1 ORDER BY sort_order, created_at`, [r.id]),
+    r.category_id
+      ? query(`SELECT ${CARD_COLS} ${FROM} WHERE ${VISIBLE} AND p.category_id = $1 AND p.id <> $2 ORDER BY p.featured DESC, p.published_at DESC NULLS LAST LIMIT 4`, [r.category_id, r.id])
+      : { rows: [] },
+  ]);
+  res.set("Cache-Control", "public, max-age=15");
+  res.json({
+    data: {
+      ...card(r), description: r.description, tags: r.tags,
+      seller: { name: r.seller_name, slug: r.seller_slug, description: r.seller_description, city: r.seller_city, country: r.seller_country, logoUrl: r.seller_logo },
+      images: images.rows.map((i) => ({ id: i.id, url: i.url, alt: i.alt })),
+      // Exact counts stay private; the store only learns "available", "only a few left" or "sold out".
+      variants: variants.rows.map((v) => {
+        const available = !v.track_stock || v.stock > 0;
+        return { id: v.id, label: v.label, priceCents: v.price_cents, compareAtCents: v.compare_at_cents > v.price_cents ? v.compare_at_cents : null, available, fewLeft: v.track_stock && v.stock > 0 && v.stock <= v.low_stock_threshold ? v.stock : null };
+      }),
+      related: related.rows.map(card),
+    },
+  });
+});
+
+const seller = wrap(async (req, res) => {
+  const s = (await query(
+    `SELECT s.id, s.slug, s.name, s.description, s.logo_url, s.city, s.country, s.website_url, s.approved_at
+       FROM sellers s JOIN auth_accounts a ON a.id = s.account_id WHERE s.slug = $1 AND s.status = 'approved' AND a.account_status = 'active'`, [String(req.params.slug).slice(0, 120)])).rows[0];
+  if (!s) throw new HttpError(404, "This seller isn't available");
+  res.set("Cache-Control", "public, max-age=30");
+  res.json({ data: { slug: s.slug, name: s.name, description: s.description, logoUrl: s.logo_url, city: s.city, country: s.country, websiteUrl: s.website_url, since: s.approved_at } });
+});
+
+module.exports = { categories, list, home, detail, seller };

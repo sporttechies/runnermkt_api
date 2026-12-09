@@ -1,0 +1,163 @@
+// HTML email templates. Every piece of user-supplied text goes through esc().
+// Colours match the apps: blue #007cc2, green #17633e, lime #d0ee27, navy #102331.
+
+const esc = (value) =>
+  String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+const storeUrl = () => (process.env.STORE_URL || "http://localhost:3100").replace(/\/$/, "");
+const vendorUrl = () => (process.env.VENDOR_URL || "http://localhost:3101").replace(/\/$/, "");
+const adminUrl = () => (process.env.ADMIN_URL || "http://localhost:3102").replace(/\/$/, "");
+
+function layout({ preheader, heading, bodyHtml, cta }) {
+  const base = storeUrl();
+  const logo = base.startsWith("https://")
+    ? `<img src="${base}/logo.png" alt="RunnerMKT" height="40" style="display:block;height:40px;width:auto;border:0">`
+    : `<span style="font-size:22px;font-weight:900;color:#007cc2">RunnerMKT</span>`;
+  const button = cta
+    ? `<p style="margin:28px 0 0"><a href="${esc(cta.href)}" style="display:inline-block;background:#d0ee27;color:#25370d;font-weight:800;text-decoration:none;padding:14px 26px;border-radius:10px;font-size:15px">${esc(cta.label)}</a></p>`
+    : "";
+  return `<!doctype html><html><body style="margin:0;background:#f4f7f8;font-family:Segoe UI,Arial,sans-serif;color:#102331">
+<span style="display:none;max-height:0;overflow:hidden">${esc(preheader || "")}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7f8;padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden">
+<tr><td style="padding:24px 32px;border-bottom:4px solid #007cc2">${logo}</td></tr>
+<tr><td style="padding:32px">
+<h1 style="margin:0 0 16px;font-size:24px;line-height:1.25;color:#102331">${esc(heading)}</h1>
+<div style="font-size:15px;line-height:1.65;color:#334155">${bodyHtml}</div>${button}
+</td></tr>
+<tr><td style="padding:20px 32px;background:#f8fafc;font-size:12px;color:#94a3b8">RunnerMKT &middot; Sports apparel and equipment, from sellers you can trust</td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+function detailsTable(rows) {
+  const lines = rows
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([label, value]) => `<tr><td style="padding:8px 0;color:#64748b;width:38%;vertical-align:top">${esc(label)}</td><td style="padding:8px 0;font-weight:600;color:#102331">${esc(value)}</td></tr>`)
+    .join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0">${lines}</table>`;
+}
+
+// Which app a security link opens, by audience.
+const appBase = { customer: storeUrl, vendor: vendorUrl, staff: adminUrl };
+const securityLink = (audience, kind, token) => `${appBase[audience]()}${kind === "verify" ? "/verify-email" : "/reset-password"}?token=${encodeURIComponent(token)}`;
+
+function verifyEmail({ name, url }) {
+  return {
+    subject: "Confirm your email address",
+    html: layout({
+      preheader: "One quick step to confirm your email.",
+      heading: `Confirm your email, ${name}`,
+      bodyHtml: `<p>Please confirm this is your email address so we can reach you about your account and orders. The link works for 3 days.</p><p style="color:#5b6b78;font-size:13px">If you didn't create an account, you can ignore this email.</p>`,
+      cta: { label: "Confirm my email", href: url },
+    }),
+    text: `Confirm your email: ${url}\n\nThe link works for 3 days. If you didn't create an account, ignore this email.`,
+  };
+}
+
+function passwordReset({ name, url }) {
+  return {
+    subject: "Reset your password",
+    html: layout({
+      preheader: "Use this link to choose a new password.",
+      heading: `Reset your password, ${name}`,
+      bodyHtml: `<p>We got a request to reset your password. Use the button below to choose a new one. The link works for 1 hour and can be used once.</p><p style="color:#5b6b78;font-size:13px">If you didn't ask for this, you can ignore this email. Your password won't change.</p>`,
+      cta: { label: "Choose a new password", href: url },
+    }),
+    text: `Reset your password: ${url}\n\nThe link works for 1 hour. If you didn't ask for this, ignore this email.`,
+  };
+}
+
+function staffInvite({ name, role, url, invitedBy }) {
+  return {
+    subject: "Your RunnerMKT staff account",
+    html: layout({
+      preheader: "Set your password to get started.",
+      heading: `Welcome, ${name}`,
+      bodyHtml: `<p>${invitedBy ? `${esc(invitedBy)} has` : "You have been"} set up a RunnerMKT staff account for you (${esc(role)}). Use the button below to choose your password. The link works for 7 days and can be used once.</p><p style="color:#5b6b78;font-size:13px">If the link has expired, ask the person who invited you to send a new one.</p>`,
+      cta: { label: "Set my password", href: url },
+    }),
+    text: `A RunnerMKT staff account (${role}) was set up for you. Choose your password: ${url}\n\nThe link works for 7 days.`,
+  };
+}
+
+function sellerApplicationReceived({ seller: v }) {
+  return {
+    subject: "We received your seller application",
+    html: layout({
+      preheader: "Thanks for applying to sell on RunnerMKT.",
+      heading: "Application received",
+      bodyHtml: `<p>Thanks for applying to sell on RunnerMKT with <strong>${esc(v.name)}</strong>. Our team will review your application and email you once there is a decision. You can sign in to your seller app at any time to check the status.</p>`,
+      cta: { label: "Open seller app", href: vendorUrl() },
+    }),
+    text: `We received your seller application for ${v.name}. ${vendorUrl()}`,
+  };
+}
+
+function adminNewSeller({ seller: v }) {
+  return {
+    subject: `New seller application: ${v.name}`,
+    html: layout({
+      preheader: `${v.name} applied to sell on RunnerMKT.`,
+      heading: "A seller applied",
+      bodyHtml: detailsTable([["Business", v.name], ["Contact", `${v.contactName} (${v.contactEmail})`], ["Phone", v.contactPhone || "-"], ["Location", [v.city, v.country].filter(Boolean).join(", ") || "-"], ["Website", v.websiteUrl || "-"]]),
+      cta: { label: "Review application", href: `${adminUrl()}/sellers/${v.id}` },
+    }),
+    text: `${v.name} applied to sell on RunnerMKT. ${adminUrl()}/sellers/${v.id}`,
+  };
+}
+
+function sellerStatus({ seller: v, outcome, note }) {
+  const copy = {
+    approved: ["You're approved to sell", "Your seller application was approved. You can now add products; each new product is checked by our team before it goes live."],
+    rejected: ["About your seller application", "We aren't able to approve your seller application right now."],
+    suspended: ["Your seller account is paused", "Your seller account has been paused and your products are hidden from the store until further notice."],
+    reinstated: ["Your seller account is active again", "Your seller account is active again and your published products are visible in the store."],
+  }[outcome];
+  if (!copy) return null;
+  return {
+    subject: `${copy[0]} - ${v.name}`,
+    html: layout({
+      preheader: copy[1],
+      heading: copy[0],
+      bodyHtml: `<p>${esc(copy[1])}</p>${note ? `<p><strong>Note from our team:</strong> ${esc(note)}</p>` : ""}`,
+      cta: { label: "Open seller app", href: vendorUrl() },
+    }),
+    text: `${copy[0]}. ${copy[1]}${note ? ` Note: ${note}` : ""} ${vendorUrl()}`,
+  };
+}
+
+function adminProductSubmitted({ product: p, seller: v }) {
+  return {
+    subject: `Product submitted for review: ${p.name}`,
+    html: layout({
+      preheader: `${v.name} submitted ${p.name}.`,
+      heading: "A product needs review",
+      bodyHtml: detailsTable([["Product", p.name], ["Seller", v.name], ["Options", String(p.variants.length)]]),
+      cta: { label: "Review product", href: `${adminUrl()}/products/${p.id}` },
+    }),
+    text: `${v.name} submitted ${p.name}. ${adminUrl()}/products/${p.id}`,
+  };
+}
+
+function productReviewed({ product: p, outcome, note }) {
+  const copy = {
+    published: ["Your product is live", `${p.name} was approved and is now visible in the store.`],
+    sent_back: ["Changes needed on your product", `${p.name} needs a few changes before it can go live. It's back in your drafts; fix it and submit it again.`],
+    unpublished: ["Your product was taken down", `${p.name} has been hidden from the store.`],
+  }[outcome];
+  if (!copy) return null;
+  return {
+    subject: `${copy[0]}: ${p.name}`,
+    html: layout({
+      preheader: copy[1],
+      heading: copy[0],
+      bodyHtml: `<p>${esc(copy[1])}</p>${note ? `<p><strong>Note from our team:</strong> ${esc(note)}</p>` : ""}`,
+      cta: { label: "Open seller app", href: `${vendorUrl()}/products/${p.id}` },
+    }),
+    text: `${copy[0]}. ${copy[1]}${note ? ` Note: ${note}` : ""} ${vendorUrl()}/products/${p.id}`,
+  };
+}
+
+module.exports = {
+  adminProductSubmitted, productReviewed,
+  sellerApplicationReceived, adminNewSeller, sellerStatus, esc, layout, detailsTable, storeUrl, vendorUrl, adminUrl, securityLink, verifyEmail, passwordReset, staffInvite };

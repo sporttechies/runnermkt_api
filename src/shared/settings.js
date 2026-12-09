@@ -1,0 +1,78 @@
+// System settings the owner can change without a deploy. Each key has a default and a validator,
+// so the app works before anything is saved and a bad value can never be stored.
+const { z } = require("zod");
+const { query } = require("../config/db");
+const { HttpError } = require("./http-error");
+
+const DEFS = {
+  // A short notice the store and seller app can show (maintenance, delays, news).
+  announcement: {
+    default: { enabled: false, level: "info", message: "" },
+    schema: z.object({
+      enabled: z.boolean(),
+      level: z.enum(["info", "warning", "critical"]),
+      message: z.string().trim().max(300),
+    }).refine((v) => !v.enabled || v.message.length > 0, { message: "Write the message to show", path: ["message"] }),
+  },
+  // Switch sign-ups on or off per audience. Existing accounts are not affected.
+  registrations: {
+    default: { customers: true, vendors: true },
+    schema: z.object({ customers: z.boolean(), vendors: z.boolean() }),
+  },
+  // Who gets "new seller / new order" notices. Empty = the ADMIN_NOTIFY_EMAIL setting, then every active admin.
+  notifications: {
+    default: { adminEmails: [] },
+    schema: z.object({ adminEmails: z.array(z.string().trim().toLowerCase().email("Enter valid email addresses")).max(20) }),
+  },
+};
+
+const TTL = 15000;
+const cache = new Map();
+const keys = () => Object.keys(DEFS);
+
+async function get(key) {
+  const def = DEFS[key];
+  if (!def) throw new Error(`Unknown setting ${key}`);
+  const hit = cache.get(key);
+  if (hit && hit.until > Date.now()) return hit.value;
+  let value = def.default;
+  try {
+    const row = (await query(`SELECT value FROM system_settings WHERE key = $1`, [key])).rows[0];
+    if (row) {
+      const parsed = def.schema.safeParse({ ...def.default, ...row.value });
+      if (parsed.success) value = parsed.data;
+    }
+  } catch (e) {
+    console.error("[settings] read failed:", e.message);
+  }
+  cache.set(key, { value, until: Date.now() + TTL });
+  return value;
+}
+
+async function all() {
+  const out = {};
+  for (const k of keys()) out[k] = await get(k);
+  return out;
+}
+
+async function set(key, input, actorId) {
+  const def = DEFS[key];
+  if (!def) throw new HttpError(404, "Unknown setting");
+  const value = def.schema.parse(input);
+  await query(
+    `INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES ($1,$2,$3, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [key, JSON.stringify(value), actorId ?? null]);
+  cache.delete(key);
+  return value;
+}
+
+const LABEL = { customers: "Customer", vendors: "Seller" };
+/** Throws a friendly 403 when sign-ups are paused for this audience. */
+async function assertSignupsOpen(kind) {
+  const r = await get("registrations");
+  if (r[kind] === false) throw new HttpError(403, `${LABEL[kind]} sign-ups are paused right now. Please check back soon or contact us.`, "signups_closed");
+}
+
+const clearCache = () => cache.clear();
+module.exports = { get, all, set, keys, assertSignupsOpen, clearCache };
