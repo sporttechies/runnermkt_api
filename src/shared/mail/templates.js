@@ -218,7 +218,43 @@ function orderCancelled({ order, sellerOrder: so, by, forSeller }) {
   };
 }
 
+function orderStatus({ order, sellerOrder: so, status }) {
+  const track = [so.carrier, so.trackingRef].filter(Boolean).join(" · ");
+  const copy = {
+    confirmed: ["Your order was confirmed", `${so.seller.name} confirmed your order and is getting it ready.`],
+    shipped: ["Your order is on its way", `${so.seller.name} has sent your order.${track ? ` Delivery details: ${track}.` : ""}`],
+    delivered: ["Your order was delivered", `${so.seller.name} marked your order as delivered. Thank you for shopping with us!`],
+  }[status];
+  if (!copy) return null;
+  return {
+    subject: `${copy[0]} (${order.number})`,
+    html: layout({
+      preheader: copy[1],
+      heading: copy[0],
+      bodyHtml: `<p>${esc(copy[1])}</p>${itemRows(so.items, order.currency)}${detailsTable([["Order", order.number], ["To pay on delivery", status === "delivered" ? "" : money(so.totalCents, order.currency)]])}`,
+      cta: { label: "View my order", href: `${storeUrl()}/orders/${order.number}` },
+    }),
+    text: `${copy[0]} (${order.number}). ${copy[1]} ${storeUrl()}/orders/${order.number}`,
+  };
+}
+
+function ledgerEntry({ seller, entry, balanceCents }) {
+  const label = { payment_in: "We recorded your payment", payment_out: "We recorded a payment to you", adjustment: "Your account was adjusted" }[entry.kind];
+  const m = (c) => `KES ${(Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const state = balanceCents === 0 ? "Your account is settled." : balanceCents < 0 ? `You now owe RunnerMKT ${m(balanceCents)}.` : `RunnerMKT now owes you ${m(balanceCents)}.`;
+  return {
+    subject: `${label}: ${m(entry.amountCents)}`,
+    html: layout({
+      preheader: state,
+      heading: label,
+      bodyHtml: `${detailsTable([["Amount", m(entry.amountCents)], ["Reference", entry.reference], ["Note", entry.note]])}<p><strong>${esc(state)}</strong></p>`,
+      cta: { label: "See my earnings", href: `${vendorUrl()}/earnings` },
+    }),
+    text: `${label}: ${m(entry.amountCents)}. ${state} ${vendorUrl()}/earnings`,
+  };
+}
+
 module.exports = {
-  orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
+  orderStatus, ledgerEntry, orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
   adminProductSubmitted, productReviewed,
   sellerApplicationReceived, adminNewSeller, sellerStatus, esc, layout, detailsTable, storeUrl, vendorUrl, adminUrl, securityLink, verifyEmail, passwordReset, staffInvite };

@@ -107,4 +107,16 @@ function orderCancelled(order, sellerOrder, by) {
   });
 }
 
-module.exports = { orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
+function orderStatusChanged(order, sellerOrder, status) {
+  return run("orderStatusChanged", async () => {
+    const mail = templates.orderStatus({ order, sellerOrder, status });
+    if (mail) sendMailSafe({ to: order.contact.email, ...mail });
+  });
+}
+function ledgerEntry(seller, entry, balanceCents) {
+  return run("ledgerEntry", async () => {
+    if (seller.contactEmail) sendMailSafe({ to: seller.contactEmail, ...templates.ledgerEntry({ seller, entry, balanceCents }) });
+  });
+}
+
+module.exports = { orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };

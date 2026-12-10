@@ -10,6 +10,7 @@ const settings = require("./settings.controller");
 const sellers = require("./sellers.controller");
 const catalogue = require("./catalogue.controller");
 const orders = require("./orders.controller");
+const finance = require("./finance.controller");
 
 const staffOnly = requireRole("admin", "owner");
 const ownerOnly = requireRole("owner");
@@ -35,6 +36,11 @@ router.post("/products/:id/review", staffOnly, catalogue.review);
 
 router.get("/orders", staffOnly, orders.list);
 router.get("/orders/:id", staffOnly, orders.get);
+router.post("/orders/:id/seller-orders/:sellerOrderId/cancel", staffOnly, orders.cancel);
+
+router.get("/finance", staffOnly, finance.overview);
+router.get("/finance/:sellerId", staffOnly, finance.seller);
+router.post("/finance/:sellerId/entries", staffOnly, finance.addEntry);
 
 router.get("/roles", ownerOnly, staff.roles);
 router.get("/staff", ownerOnly, staff.list);

@@ -66,10 +66,13 @@ async function summarise(lines) {
 }
 
 const itemOut = (i) => ({ id: i.id, productId: i.product_id, name: i.product_name, label: i.variant_label, sku: i.sku, imageUrl: i.image_url, unitPriceCents: i.unit_price_cents, quantity: i.quantity, lineTotalCents: i.line_total_cents });
-const sellerOrderOut = (so, items) => ({
+const eventOut = (e) => ({ status: e.status, by: e.actor_role, note: e.note, at: e.created_at });
+const sellerOrderOut = (so, items, events = [], internal = false) => ({
   id: so.id, status: so.status, subtotalCents: so.subtotal_cents, shippingCents: so.shipping_cents, totalCents: so.total_cents,
   seller: { id: so.seller_id, name: so.seller_name, slug: so.seller_slug }, cancelledBy: so.cancelled_by, cancelReason: so.cancel_reason, cancelledAt: so.cancelled_at,
-  items: items.map(itemOut),
+  confirmedAt: so.confirmed_at, shippedAt: so.shipped_at, deliveredAt: so.delivered_at, carrier: so.carrier, trackingRef: so.tracking_ref,
+  items: items.map(itemOut), timeline: events.map(eventOut),
+  ...(internal ? { commissionBps: so.commission_bps, commissionCents: so.commission_cents } : {}),
 });
 const orderOut = (o, sellerOrders) => ({
   id: o.id, number: o.number, currency: o.currency, paymentMethod: o.payment_method, subtotalCents: o.subtotal_cents, shippingCents: o.shipping_cents, totalCents: o.total_cents,
@@ -79,18 +82,19 @@ const orderOut = (o, sellerOrders) => ({
 });
 
 /** Loads seller orders (with seller names) and their items for a list of order ids. */
-async function loadSellerOrders(orderIds, extraWhere = "", vals = []) {
+async function loadSellerOrders(orderIds, { internal = false } = {}) {
   if (orderIds.length === 0) return new Map();
   const so = (await query(
     `SELECT so.*, s.name AS seller_name, s.slug AS seller_slug FROM seller_orders so JOIN sellers s ON s.id = so.seller_id
-      WHERE so.order_id = ANY($1::uuid[]) ${extraWhere} ORDER BY so.created_at, so.id`, [orderIds, ...vals])).rows;
+      WHERE so.order_id = ANY($1::uuid[]) ORDER BY so.created_at, so.id`, [orderIds])).rows;
   const items = so.length ? (await query(`SELECT * FROM order_items WHERE seller_order_id = ANY($1::uuid[]) ORDER BY product_name, variant_label`, [so.map((s) => s.id)])).rows : [];
+  const events = so.length ? (await query(`SELECT * FROM order_events WHERE seller_order_id = ANY($1::uuid[]) ORDER BY id`, [so.map((s) => s.id)])).rows : [];
   const map = new Map();
   for (const s of so) {
     if (!map.has(s.order_id)) map.set(s.order_id, []);
-    map.get(s.order_id).push(sellerOrderOut(s, items.filter((i) => i.seller_order_id === s.id)));
+    map.get(s.order_id).push(sellerOrderOut(s, items.filter((i) => i.seller_order_id === s.id), events.filter((e) => e.seller_order_id === s.id), internal));
   }
   return map;
 }
 
-module.exports = { cartBody, MAX_QTY, mergeItems, loadLines, summarise, orderOut, sellerOrderOut, itemOut, loadSellerOrders };
+module.exports = { eventOut, cartBody, MAX_QTY, mergeItems, loadLines, summarise, orderOut, sellerOrderOut, itemOut, loadSellerOrders };

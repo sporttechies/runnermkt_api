@@ -6,23 +6,9 @@ const notify = require("../../shared/mail/notify");
 const { opt } = require("../seller/shape");
 const { wrap, uuid } = require("../admin/util");
 const { cartBody, loadLines, summarise, orderOut, loadSellerOrders } = require("../orders/shared");
+const { withTx, restock, event } = require("../orders/fulfil");
 
 const placeBody = cartBody.extend({ addressId: z.string().uuid("Choose a delivery address"), note: opt(500) });
-
-async function withTx(fn) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const r = await fn(client);
-    await client.query("COMMIT");
-    return r;
-  } catch (e) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw e;
-  } finally {
-    client.release();
-  }
-}
 
 const place = wrap(async (req, res) => {
   const b = placeBody.parse(req.body);
@@ -54,6 +40,7 @@ const place = wrap(async (req, res) => {
       const so = (await db.query(
         `INSERT INTO seller_orders (order_id, seller_id, subtotal_cents, shipping_cents, total_cents, commission_bps) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
         [order.id, g.seller.id, g.subtotalCents, g.shippingCents, g.totalCents, seller.commissionBps])).rows[0];
+      await event(db, so.id, "pending", "customer");
       for (const l of g.lines) {
         await db.query(
           `INSERT INTO order_items (seller_order_id, product_id, variant_id, product_name, variant_label, sku, image_url, unit_price_cents, quantity, line_total_cents)
@@ -98,6 +85,7 @@ const cancel = wrap(async (req, res) => {
     if (so.status !== "pending") throw new HttpError(409, so.status === "cancelled" ? "This part of your order is already cancelled." : "The seller has already started this order, so it can't be cancelled here. Please contact the seller.", "not_cancellable");
     await restock(db, so.id, o.number, req.user.id);
     await db.query(`UPDATE seller_orders SET status = 'cancelled', cancelled_by = 'customer', cancel_reason = $2, cancelled_at = now(), updated_at = now() WHERE id = $1`, [so.id, b.reason ?? null]);
+    await event(db, so.id, "cancelled", "customer", b.reason);
     return so;
   });
   const sellerOrders = (await loadSellerOrders([o.id])).get(o.id) || [];
@@ -106,13 +94,4 @@ const cancel = wrap(async (req, res) => {
   res.json({ data: full });
 });
 
-/** Puts the items of a seller order back on the shelf. */
-async function restock(db, sellerOrderId, number, actorId) {
-  const items = (await db.query(`SELECT variant_id, quantity FROM order_items WHERE seller_order_id = $1 AND variant_id IS NOT NULL`, [sellerOrderId])).rows;
-  for (const i of items) {
-    const v = (await db.query(`UPDATE product_variants SET stock = CASE WHEN track_stock THEN stock + $2 ELSE stock END, updated_at = now() WHERE id = $1 RETURNING stock, track_stock`, [i.variant_id, i.quantity])).rows[0];
-    if (v?.track_stock) await db.query(`INSERT INTO stock_movements (variant_id, delta, stock_after, reason, note, actor_id) VALUES ($1,$2,$3,'order_cancelled',$4,$5)`, [i.variant_id, i.quantity, v.stock, number, actorId ?? null]);
-  }
-}
-
-module.exports = { place, list, get, cancel, restock, withTx };
+module.exports = { place, list, get, cancel };

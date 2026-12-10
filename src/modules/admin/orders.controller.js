@@ -2,6 +2,8 @@ const { query } = require("../../config/db");
 const { HttpError } = require("../../shared/http-error");
 const { wrap, uuid, int } = require("./util");
 const { orderOut, loadSellerOrders } = require("../orders/shared");
+const { applyAction, transitionBody } = require("../orders/fulfil");
+const notify = require("../../shared/mail/notify");
 
 const list = wrap(async (req, res) => {
   const where = ["true"], vals = [];
@@ -21,7 +23,20 @@ const list = wrap(async (req, res) => {
 const get = wrap(async (req, res) => {
   const o = (await query(`SELECT * FROM orders WHERE id = $1`, [uuid(req.params.id)])).rows[0];
   if (!o) throw new HttpError(404, "Order not found");
-  res.json({ data: orderOut(o, (await loadSellerOrders([o.id])).get(o.id) || []) });
+  res.json({ data: orderOut(o, (await loadSellerOrders([o.id], { internal: true })).get(o.id) || []) });
 });
 
-module.exports = { list, get };
+/** The team can cancel a seller's part of an order any time before it is delivered (a seller who disappeared, a complaint...). */
+const cancel = wrap(async (req, res) => {
+  const o = (await query(`SELECT * FROM orders WHERE id = $1`, [uuid(req.params.id)])).rows[0];
+  if (!o) throw new HttpError(404, "Order not found");
+  const b = transitionBody.parse({ action: "cancel", reason: req.body?.reason });
+  const soId = uuid(req.params.sellerOrderId);
+  if (!(await query(`SELECT 1 FROM seller_orders WHERE id = $1 AND order_id = $2`, [soId, o.id])).rowCount) throw new HttpError(404, "Order not found");
+  const done = await applyAction({ sellerOrderId: soId, scope: null, action: "cancel", who: "admin", actorId: req.user.id, body: b });
+  const sellerOrders = (await loadSellerOrders([o.id], { internal: true })).get(o.id) || [];
+  notify.orderCancelled(orderOut(o, sellerOrders), sellerOrders.find((s) => s.id === done.sellerOrderId), "admin");
+  res.json({ data: orderOut(o, sellerOrders) });
+});
+
+module.exports = { list, get, cancel };
