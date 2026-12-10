@@ -9,5 +9,6 @@ router.get("/home", c.home);
 router.get("/products", c.list);
 router.get("/products/:slug", c.detail);
 router.get("/sellers/:slug", c.seller);
+router.post("/cart", c.cart);
 
 module.exports = router;

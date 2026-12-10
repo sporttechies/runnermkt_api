@@ -19,6 +19,11 @@ const DEFS = {
     default: { customers: true, vendors: true },
     schema: z.object({ customers: z.boolean(), vendors: z.boolean() }),
   },
+  // Delivery fee charged once per seller in an order; free once that seller's items reach "freeOverCents" (null = never free).
+  checkout: {
+    default: { shippingCents: 0, freeOverCents: null },
+    schema: z.object({ shippingCents: z.number().int().min(0).max(10000000), freeOverCents: z.number().int().min(0).max(1000000000).nullable() }),
+  },
   // Who gets "new seller / new order" notices. Empty = the ADMIN_NOTIFY_EMAIL setting, then every active admin.
   notifications: {
     default: { adminEmails: [] },

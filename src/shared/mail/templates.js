@@ -1,5 +1,5 @@
 // HTML email templates. Every piece of user-supplied text goes through esc().
-// Colours match the apps: blue #007cc2, green #17633e, lime #d0ee27, navy #102331.
+// Colours match the apps: blue #e4222a, green #17633e, lime #e4222a, navy #102331.
 
 const esc = (value) =>
   String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -12,15 +12,15 @@ function layout({ preheader, heading, bodyHtml, cta }) {
   const base = storeUrl();
   const logo = base.startsWith("https://")
     ? `<img src="${base}/logo.png" alt="RunnerMKT" height="40" style="display:block;height:40px;width:auto;border:0">`
-    : `<span style="font-size:22px;font-weight:900;color:#007cc2">RunnerMKT</span>`;
+    : `<span style="font-size:22px;font-weight:900;color:#e4222a">RunnerMKT</span>`;
   const button = cta
-    ? `<p style="margin:28px 0 0"><a href="${esc(cta.href)}" style="display:inline-block;background:#d0ee27;color:#25370d;font-weight:800;text-decoration:none;padding:14px 26px;border-radius:10px;font-size:15px">${esc(cta.label)}</a></p>`
+    ? `<p style="margin:28px 0 0"><a href="${esc(cta.href)}" style="display:inline-block;background:#e4222a;color:#ffffff;font-weight:800;text-decoration:none;padding:14px 26px;border-radius:10px;font-size:15px">${esc(cta.label)}</a></p>`
     : "";
   return `<!doctype html><html><body style="margin:0;background:#f4f7f8;font-family:Segoe UI,Arial,sans-serif;color:#102331">
 <span style="display:none;max-height:0;overflow:hidden">${esc(preheader || "")}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7f8;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden">
-<tr><td style="padding:24px 32px;border-bottom:4px solid #007cc2">${logo}</td></tr>
+<tr><td style="padding:24px 32px;border-bottom:4px solid #e4222a">${logo}</td></tr>
 <tr><td style="padding:32px">
 <h1 style="margin:0 0 16px;font-size:24px;line-height:1.25;color:#102331">${esc(heading)}</h1>
 <div style="font-size:15px;line-height:1.65;color:#334155">${bodyHtml}</div>${button}
@@ -158,6 +158,67 @@ function productReviewed({ product: p, outcome, note }) {
   };
 }
 
+const money = (cents, cur) => `${cur} ${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const itemRows = (items, cur) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0;font-size:14px">${items.map((i) =>
+  `<tr><td style="padding:6px 0;border-bottom:1px solid #eef2f5">${esc(i.name)}<br><span style="color:#64748b;font-size:12px">${esc(i.label)} &times; ${i.quantity}</span></td><td align="right" style="padding:6px 0;border-bottom:1px solid #eef2f5;white-space:nowrap">${esc(money(i.lineTotalCents, cur))}</td></tr>`).join("")}</table>`;
+const addressText = (a) => [a.recipient, a.line1, a.line2, [a.city, a.region].filter(Boolean).join(", "), a.country, a.phone].filter(Boolean).join(", ");
+
+function orderConfirmation({ order }) {
+  const parts = order.sellerOrders.map((so) => `<p style="margin:18px 0 0"><strong>Sold by ${esc(so.seller.name)}</strong></p>${itemRows(so.items, order.currency)}<p style="margin:0;color:#64748b;font-size:13px">Delivery: ${so.shippingCents ? esc(money(so.shippingCents, order.currency)) : "Free"}</p>`).join("");
+  return {
+    subject: `Order ${order.number} received`,
+    html: layout({
+      preheader: `We've sent your order to ${order.sellerOrders.length === 1 ? "the seller" : "the sellers"}.`,
+      heading: `Thanks for your order, ${order.contact.name.split(" ")[0]}`,
+      bodyHtml: `<p>Your order <strong>${esc(order.number)}</strong> has been sent to the seller${order.sellerOrders.length === 1 ? "" : "s"}. You'll pay <strong>on delivery</strong>.</p>${parts}
+        ${detailsTable([["Total to pay", money(order.totalCents, order.currency)], ["Deliver to", addressText(order.shipTo)]])}`,
+      cta: { label: "View my order", href: `${storeUrl()}/orders/${order.number}` },
+    }),
+    text: `Order ${order.number} received. Total to pay on delivery: ${money(order.totalCents, order.currency)}. ${storeUrl()}/orders/${order.number}`,
+  };
+}
+
+function sellerNewOrder({ order, sellerOrder: so }) {
+  return {
+    subject: `New order ${order.number}`,
+    html: layout({
+      preheader: `${order.contact.name} ordered from ${so.seller.name}.`,
+      heading: "You have a new order",
+      bodyHtml: `${itemRows(so.items, order.currency)}${detailsTable([["Order", order.number], ["Your total", money(so.totalCents, order.currency)], ["Payment", "On delivery"], ["Customer", order.contact.name]])}<p>Open the seller app to see the delivery address and phone number.</p>`,
+      cta: { label: "Open order", href: `${vendorUrl()}/orders/${so.id}` },
+    }),
+    text: `New order ${order.number} for ${money(so.totalCents, order.currency)}. ${vendorUrl()}/orders/${so.id}`,
+  };
+}
+
+function adminNewOrder({ order }) {
+  return {
+    subject: `New order ${order.number}`,
+    html: layout({
+      preheader: `${order.contact.name} placed an order.`,
+      heading: "A new order was placed",
+      bodyHtml: detailsTable([["Order", order.number], ["Customer", order.contact.name], ["Total", money(order.totalCents, order.currency)], ["Sellers", order.sellerOrders.map((s) => s.seller.name).join(", ")]]),
+      cta: { label: "View order", href: `${adminUrl()}/orders/${order.id}` },
+    }),
+    text: `New order ${order.number} (${money(order.totalCents, order.currency)}). ${adminUrl()}/orders/${order.id}`,
+  };
+}
+
+function orderCancelled({ order, sellerOrder: so, by, forSeller }) {
+  const who = { customer: "the customer", seller: "the seller", admin: "RunnerMKT" }[by] || "someone";
+  return {
+    subject: `Order ${order.number} cancelled${forSeller ? "" : ` (${so.seller.name})`}`,
+    html: layout({
+      preheader: `${so.seller.name}'s part of order ${order.number} was cancelled.`,
+      heading: forSeller ? "An order was cancelled" : "Part of your order was cancelled",
+      bodyHtml: `<p>${forSeller ? `Order <strong>${esc(order.number)}</strong> was cancelled by ${who}.` : `The items from <strong>${esc(so.seller.name)}</strong> in order <strong>${esc(order.number)}</strong> were cancelled by ${who}. Nothing is owed for them.`}</p>${itemRows(so.items, order.currency)}${so.cancelReason ? `<p><strong>Reason:</strong> ${esc(so.cancelReason)}</p>` : ""}`,
+      cta: forSeller ? { label: "Open order", href: `${vendorUrl()}/orders/${so.id}` } : { label: "View my order", href: `${storeUrl()}/orders/${order.number}` },
+    }),
+    text: `Order ${order.number} (${so.seller.name}) was cancelled by ${who}.`,
+  };
+}
+
 module.exports = {
+  orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
   adminProductSubmitted, productReviewed,
   sellerApplicationReceived, adminNewSeller, sellerStatus, esc, layout, detailsTable, storeUrl, vendorUrl, adminUrl, securityLink, verifyEmail, passwordReset, staffInvite };

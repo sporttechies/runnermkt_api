@@ -173,3 +173,14 @@ test("addresses: first is default, one default only, delete promotes, other cust
   for (let i = 0; i < 8; i++) await t.api("POST", "/api/customer/addresses", A({ label: `x${i}` }), ids.carol);
   assert.equal((await t.api("POST", "/api/customer/addresses", A(), ids.carol)).status, 400); // limit of 10
 });
+
+test("cards carry sale, price range and low-stock hints", async () => {
+  const sale = (await t.api("GET", "/api/public/products?onSale=1")).body;
+  assert.deepEqual(sale.data.map((p) => p.name), ["Trail Jacket"]);
+  const jacket = sale.data[0];
+  assert.equal(jacket.priceToCents, 5000);
+  assert.equal(jacket.lowStock, false);
+  const helmet = (await t.api("GET", "/api/public/products?q=helmet")).body.data[0];
+  assert.equal(helmet.lowStock, true); // 2 left, threshold 5
+  assert.equal(helmet.priceToCents, 9000);
+});

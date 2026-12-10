@@ -2,6 +2,7 @@ const router = require("express").Router();
 const { rateLimit } = require("../../shared/middleware/rate-limit");
 const c = require("./seller.controller");
 const p = require("./products.controller");
+const ord = require("./orders.controller");
 
 const { sellerOnly, approvedOnly } = c;
 router.post("/register", rateLimit({ name: "seller-register", windowMs: 60 * 60 * 1000, max: 10, message: "Too many sign-ups from this network. Please try again later." }), c.register);
@@ -28,5 +29,8 @@ router.delete("/products/:id/images/:imageId", sellerOnly, approvedOnly, p.ownIm
 router.post("/products/:id/images/:imageId/cover", sellerOnly, approvedOnly, p.ownImage, p.notInReview, p.imageCover);
 
 router.get("/stock", sellerOnly, p.stockList);
+
+router.get("/orders", sellerOnly, ord.list);
+router.get("/orders/:id", sellerOnly, ord.get);
 
 module.exports = router;

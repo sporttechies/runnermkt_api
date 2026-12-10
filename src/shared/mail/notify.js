@@ -85,4 +85,26 @@ function productReviewed(product, seller, outcome, note) {
   });
 }
 
-module.exports = { productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
+// ---- Orders ---------------------------------------------------------------------------
+/** order: the full order (with sellerOrders). sellers: [{ id, email }] for each seller involved. */
+function orderPlaced(order, sellers) {
+  return run("orderPlaced", async () => {
+    sendMailSafe({ to: order.contact.email, ...templates.orderConfirmation({ order }) });
+    for (const so of order.sellerOrders) {
+      const s = sellers.find((x) => x.id === so.seller.id);
+      if (s?.email) sendMailSafe({ to: s.email, ...templates.sellerNewOrder({ order, sellerOrder: so }) });
+    }
+    const to = await adminEmails();
+    if (to.length) sendMailSafe({ to, ...templates.adminNewOrder({ order }) });
+  });
+}
+function orderCancelled(order, sellerOrder, by) {
+  return run("orderCancelled", async () => {
+    if (!sellerOrder) return;
+    const email = (await query(`SELECT contact_email FROM sellers WHERE id = $1`, [sellerOrder.seller.id])).rows[0]?.contact_email;
+    if (by !== "customer") sendMailSafe({ to: order.contact.email, ...templates.orderCancelled({ order, sellerOrder, by }) });
+    if (by !== "seller" && email) sendMailSafe({ to: email, ...templates.orderCancelled({ order, sellerOrder, by, forSeller: true }) });
+  });
+}
+
+module.exports = { orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
