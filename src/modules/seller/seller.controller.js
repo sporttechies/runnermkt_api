@@ -112,13 +112,14 @@ const profilePatch = wrap(async (req, res) => {
 
 // The dashboard's numbers. Later parts add products, stock and orders here.
 const summary = wrap(async (req, res) => {
-  const [counts, low, orders] = await Promise.all([
+  const [counts, low, orders, returns] = await Promise.all([
     query(`SELECT status, count(*)::int AS n FROM products WHERE seller_id = $1 GROUP BY status`, [req.seller.id]),
     query(`SELECT count(*)::int AS n FROM product_variants v JOIN products p ON p.id = v.product_id
             WHERE p.seller_id = $1 AND p.status <> 'archived' AND v.active AND v.track_stock AND v.stock <= v.low_stock_threshold`, [req.seller.id]),
     query(`SELECT status, count(*)::int AS n FROM seller_orders WHERE seller_id = $1 GROUP BY status`, [req.seller.id]),
+    query(`SELECT count(*)::int AS n FROM return_requests r JOIN seller_orders so ON so.id = r.seller_order_id WHERE so.seller_id = $1 AND r.status IN ('requested','approved','received')`, [req.seller.id]),
   ]);
-  res.json({ data: { seller: sellerOut(req.seller), emailVerified: req.user.emailVerified, products: Object.fromEntries(counts.rows.map((r) => [r.status, r.n])), lowStock: low.rows[0].n, orders: Object.fromEntries(orders.rows.map((r) => [r.status, r.n])), imageStorage: cloudinary.configured() } });
+  res.json({ data: { seller: sellerOut(req.seller), emailVerified: req.user.emailVerified, products: Object.fromEntries(counts.rows.map((r) => [r.status, r.n])), lowStock: low.rows[0].n, orders: Object.fromEntries(orders.rows.map((r) => [r.status, r.n])), openReturns: returns.rows[0].n, imageStorage: cloudinary.configured() } });
 });
 
 module.exports = { register, sellerOnly, approvedOnly, me, profilePatch, summary };

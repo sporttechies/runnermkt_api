@@ -11,6 +11,7 @@ const sellers = require("./sellers.controller");
 const catalogue = require("./catalogue.controller");
 const orders = require("./orders.controller");
 const finance = require("./finance.controller");
+const eng = require("./engagement.controller");
 
 const staffOnly = requireRole("admin", "owner");
 const ownerOnly = requireRole("owner");
@@ -37,6 +38,15 @@ router.post("/products/:id/review", staffOnly, catalogue.review);
 router.get("/orders", staffOnly, orders.list);
 router.get("/orders/:id", staffOnly, orders.get);
 router.post("/orders/:id/seller-orders/:sellerOrderId/cancel", staffOnly, orders.cancel);
+
+router.get("/coupons", staffOnly, eng.couponList);
+router.post("/coupons", staffOnly, eng.couponCreate);
+router.patch("/coupons/:id", staffOnly, eng.couponUpdate);
+router.delete("/coupons/:id", staffOnly, eng.couponDelete);
+router.get("/returns", staffOnly, eng.returnList);
+router.post("/returns/:id/transition", staffOnly, eng.returnTransition);
+router.get("/reviews", staffOnly, eng.reviewList);
+router.post("/reviews/:id/status", staffOnly, eng.reviewStatus);
 
 router.get("/finance", staffOnly, finance.overview);
 router.get("/finance/:sellerId", staffOnly, finance.seller);

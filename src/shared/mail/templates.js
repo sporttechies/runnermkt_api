@@ -31,6 +31,7 @@ function layout({ preheader, heading, bodyHtml, cta }) {
 
 function detailsTable(rows) {
   const lines = rows
+    .filter((r) => r)
     .filter(([, value]) => value !== undefined && value !== null && value !== "")
     .map(([label, value]) => `<tr><td style="padding:8px 0;color:#64748b;width:38%;vertical-align:top">${esc(label)}</td><td style="padding:8px 0;font-weight:600;color:#102331">${esc(value)}</td></tr>`)
     .join("");
@@ -158,6 +159,8 @@ function productReviewed({ product: p, outcome, note }) {
   };
 }
 
+/** Signed-in customers open their order in their account; guests get a link that finds it by number + email. */
+const orderLink = (order) => (order.guest ? `${storeUrl()}/track?number=${encodeURIComponent(order.number)}&email=${encodeURIComponent(order.contact.email)}` : `${storeUrl()}/orders/${order.number}`);
 const money = (cents, cur) => `${cur} ${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const itemRows = (items, cur) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0;font-size:14px">${items.map((i) =>
   `<tr><td style="padding:6px 0;border-bottom:1px solid #eef2f5">${esc(i.name)}<br><span style="color:#64748b;font-size:12px">${esc(i.label)} &times; ${i.quantity}</span></td><td align="right" style="padding:6px 0;border-bottom:1px solid #eef2f5;white-space:nowrap">${esc(money(i.lineTotalCents, cur))}</td></tr>`).join("")}</table>`;
@@ -171,10 +174,10 @@ function orderConfirmation({ order }) {
       preheader: `We've sent your order to ${order.sellerOrders.length === 1 ? "the seller" : "the sellers"}.`,
       heading: `Thanks for your order, ${order.contact.name.split(" ")[0]}`,
       bodyHtml: `<p>Your order <strong>${esc(order.number)}</strong> has been sent to the seller${order.sellerOrders.length === 1 ? "" : "s"}. You'll pay <strong>on delivery</strong>.</p>${parts}
-        ${detailsTable([["Total to pay", money(order.totalCents, order.currency)], ["Deliver to", addressText(order.shipTo)]])}`,
-      cta: { label: "View my order", href: `${storeUrl()}/orders/${order.number}` },
+        ${detailsTable([order.discountCents ? [`Coupon ${order.couponCode}`, `- ${money(order.discountCents, order.currency)}`] : null, ["Total to pay", money(order.totalCents, order.currency)], ["Deliver to", addressText(order.shipTo)]])}`,
+      cta: { label: "View my order", href: orderLink(order) },
     }),
-    text: `Order ${order.number} received. Total to pay on delivery: ${money(order.totalCents, order.currency)}. ${storeUrl()}/orders/${order.number}`,
+    text: `Order ${order.number} received. Total to pay on delivery: ${money(order.totalCents, order.currency)}. ${orderLink(order)}`,
   };
 }
 
@@ -212,7 +215,7 @@ function orderCancelled({ order, sellerOrder: so, by, forSeller }) {
       preheader: `${so.seller.name}'s part of order ${order.number} was cancelled.`,
       heading: forSeller ? "An order was cancelled" : "Part of your order was cancelled",
       bodyHtml: `<p>${forSeller ? `Order <strong>${esc(order.number)}</strong> was cancelled by ${who}.` : `The items from <strong>${esc(so.seller.name)}</strong> in order <strong>${esc(order.number)}</strong> were cancelled by ${who}. Nothing is owed for them.`}</p>${itemRows(so.items, order.currency)}${so.cancelReason ? `<p><strong>Reason:</strong> ${esc(so.cancelReason)}</p>` : ""}`,
-      cta: forSeller ? { label: "Open order", href: `${vendorUrl()}/orders/${so.id}` } : { label: "View my order", href: `${storeUrl()}/orders/${order.number}` },
+      cta: forSeller ? { label: "Open order", href: `${vendorUrl()}/orders/${so.id}` } : { label: "View my order", href: orderLink(order) },
     }),
     text: `Order ${order.number} (${so.seller.name}) was cancelled by ${who}.`,
   };
@@ -232,9 +235,9 @@ function orderStatus({ order, sellerOrder: so, status }) {
       preheader: copy[1],
       heading: copy[0],
       bodyHtml: `<p>${esc(copy[1])}</p>${itemRows(so.items, order.currency)}${detailsTable([["Order", order.number], ["To pay on delivery", status === "delivered" ? "" : money(so.totalCents, order.currency)]])}`,
-      cta: { label: "View my order", href: `${storeUrl()}/orders/${order.number}` },
+      cta: { label: "View my order", href: orderLink(order) },
     }),
-    text: `${copy[0]} (${order.number}). ${copy[1]} ${storeUrl()}/orders/${order.number}`,
+    text: `${copy[0]} (${order.number}). ${copy[1]} ${orderLink(order)}`,
   };
 }
 
@@ -254,7 +257,54 @@ function ledgerEntry({ seller, entry, balanceCents }) {
   };
 }
 
+
+function reviewPosted({ review: r, product, seller }) {
+  return {
+    subject: `New ${r.rating}-star review on ${product.name}`,
+    html: layout({
+      preheader: `${r.author_name} left a review.`,
+      heading: "You have a new review",
+      bodyHtml: `<p><strong>${esc(product.name)}</strong> got ${r.rating} out of 5 stars from ${esc(r.author_name)}.</p>${r.title ? `<p><strong>${esc(r.title)}</strong></p>` : ""}${r.body ? `<p>${esc(r.body)}</p>` : ""}<p>You can reply publicly from the seller app.</p>`,
+      cta: { label: "Open reviews", href: `${vendorUrl()}/reviews` },
+    }),
+    text: `${r.rating}/5 on ${product.name} from ${r.author_name}. ${vendorUrl()}/reviews`,
+  };
+}
+
+function returnRequested({ ret, order, seller }) {
+  return {
+    subject: `Return requested on order ${order.number}`,
+    html: layout({
+      preheader: `${order.contact_name} wants to return items.`,
+      heading: "A customer asked to return items",
+      bodyHtml: `${itemRows(ret.items, order.currency)}${detailsTable([["Order", order.number], ["Reason", ret.reasonLabel], ["Details", ret.details], ["Refund if accepted", money(ret.refundCents, order.currency)]])}<p>Please approve or decline it in the seller app.</p>`,
+      cta: { label: "Open return", href: `${vendorUrl()}/returns/${ret.id}` },
+    }),
+    text: `Return requested on ${order.number} (${ret.reasonLabel}). ${vendorUrl()}/returns/${ret.id}`,
+  };
+}
+
+function returnStatus({ ret, order, status }) {
+  const copy = {
+    approved: ["Your return was approved", "The seller accepted your return. Please hand the items back as the seller arranges."],
+    rejected: ["Your return was declined", "The seller could not accept this return."],
+    received: ["We got your returned items", "The seller received the items back. Your refund is next."],
+    refunded: ["Your refund is on its way", "The seller refunded your return."],
+  }[status];
+  if (!copy) return null;
+  return {
+    subject: `${copy[0]} (${order.number})`,
+    html: layout({
+      preheader: copy[1],
+      heading: copy[0],
+      bodyHtml: `<p>${esc(copy[1])}</p>${itemRows(ret.items, order.currency)}${ret.responseNote ? `<p><strong>Note from the seller:</strong> ${esc(ret.responseNote)}</p>` : ""}${detailsTable([["Order", order.number], ["Refund", status === "rejected" ? "" : money(ret.refundCents, order.currency)]])}`,
+      cta: { label: "View my order", href: orderLink({ guest: !order.customer_id, number: order.number, contact: { email: order.contact_email } }) },
+    }),
+    text: `${copy[0]} (${order.number}). ${copy[1]}`,
+  };
+}
+
 module.exports = {
-  orderStatus, ledgerEntry, orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
+  reviewPosted, returnRequested, returnStatus, orderStatus, ledgerEntry, orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
   adminProductSubmitted, productReviewed,
   sellerApplicationReceived, adminNewSeller, sellerStatus, esc, layout, detailsTable, storeUrl, vendorUrl, adminUrl, securityLink, verifyEmail, passwordReset, staffInvite };

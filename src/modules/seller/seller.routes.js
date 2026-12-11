@@ -4,6 +4,7 @@ const c = require("./seller.controller");
 const p = require("./products.controller");
 const ord = require("./orders.controller");
 const earn = require("./earnings.controller");
+const eng = require("./engagement.controller");
 
 const { sellerOnly, approvedOnly } = c;
 router.post("/register", rateLimit({ name: "seller-register", windowMs: 60 * 60 * 1000, max: 10, message: "Too many sign-ups from this network. Please try again later." }), c.register);
@@ -35,5 +36,11 @@ router.get("/orders", sellerOnly, ord.list);
 router.get("/orders/:id", sellerOnly, ord.get);
 router.post("/orders/:id/transition", sellerOnly, approvedOnly, ord.transition);
 router.get("/earnings", sellerOnly, earn.earnings);
+
+router.get("/returns", sellerOnly, eng.returnList);
+router.get("/returns/:id", sellerOnly, eng.returnGet);
+router.post("/returns/:id/transition", sellerOnly, approvedOnly, eng.returnTransition);
+router.get("/reviews", sellerOnly, eng.reviewList);
+router.post("/reviews/:id/reply", sellerOnly, approvedOnly, eng.reviewReply);
 
 module.exports = router;

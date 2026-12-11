@@ -56,7 +56,7 @@ async function applyAction({ sellerOrderId, scope, action, who, actorId, body })
   if (!rule || !rule.roles.includes(who)) throw new HttpError(403, "You can't do that");
   return withTx(async (db) => {
     const so = (await db.query(
-      `SELECT so.*, o.number FROM seller_orders so JOIN orders o ON o.id = so.order_id WHERE so.id = $1 ${scope ? "AND so.seller_id = $2" : ""} FOR UPDATE OF so`,
+      `SELECT so.*, o.number, o.coupon_code FROM seller_orders so JOIN orders o ON o.id = so.order_id WHERE so.id = $1 ${scope ? "AND so.seller_id = $2" : ""} FOR UPDATE OF so`,
       scope ? [sellerOrderId, scope] : [sellerOrderId])).rows[0];
     if (!so) throw new HttpError(404, "Order not found");
     const from = Array.isArray(rule.from) ? rule.from : rule.from[who];
@@ -78,6 +78,8 @@ async function applyAction({ sellerOrderId, scope, action, who, actorId, body })
       const commission = Math.round((so.subtotal_cents * so.commission_bps) / 10000);
       await db.query(`UPDATE seller_orders SET status = 'delivered', delivered_at = now(), commission_cents = $2, updated_at = now() WHERE id = $1`, [so.id, commission]);
       if (commission > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'commission',$3,$4,$5)`, [so.seller_id, so.id, -commission, `Commission on order ${so.number}`, actorId]);
+      // A coupon is paid for by RunnerMKT: the seller collected less cash, so that amount is credited to their account.
+      if (so.discount_cents > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'coupon',$3,$4,$5)`, [so.seller_id, so.id, so.discount_cents, `Coupon ${so.coupon_code} on order ${so.number}, paid by RunnerMKT`, actorId]);
       await event(db, so.id, "delivered", who);
     }
     return { orderId: so.order_id, sellerOrderId: so.id, number: so.number };

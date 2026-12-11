@@ -6,6 +6,7 @@ const settings = require("../../shared/settings");
 const MAX_LINES = 40, MAX_QTY = 99;
 const cartBody = z.object({
   items: z.array(z.object({ variantId: z.string().uuid(), quantity: z.coerce.number().int().min(1).max(MAX_QTY) })).max(MAX_LINES),
+  couponCode: z.string().trim().max(40).optional().nullable(),
 });
 
 /** Merges duplicate options into one line. */
@@ -68,14 +69,14 @@ async function summarise(lines) {
 const itemOut = (i) => ({ id: i.id, productId: i.product_id, name: i.product_name, label: i.variant_label, sku: i.sku, imageUrl: i.image_url, unitPriceCents: i.unit_price_cents, quantity: i.quantity, lineTotalCents: i.line_total_cents });
 const eventOut = (e) => ({ status: e.status, by: e.actor_role, note: e.note, at: e.created_at });
 const sellerOrderOut = (so, items, events = [], internal = false) => ({
-  id: so.id, status: so.status, subtotalCents: so.subtotal_cents, shippingCents: so.shipping_cents, totalCents: so.total_cents,
+  id: so.id, status: so.status, subtotalCents: so.subtotal_cents, shippingCents: so.shipping_cents, discountCents: so.discount_cents || 0, totalCents: so.total_cents,
   seller: { id: so.seller_id, name: so.seller_name, slug: so.seller_slug }, cancelledBy: so.cancelled_by, cancelReason: so.cancel_reason, cancelledAt: so.cancelled_at,
   confirmedAt: so.confirmed_at, shippedAt: so.shipped_at, deliveredAt: so.delivered_at, carrier: so.carrier, trackingRef: so.tracking_ref,
   items: items.map(itemOut), timeline: events.map(eventOut),
   ...(internal ? { commissionBps: so.commission_bps, commissionCents: so.commission_cents } : {}),
 });
 const orderOut = (o, sellerOrders) => ({
-  id: o.id, number: o.number, currency: o.currency, paymentMethod: o.payment_method, subtotalCents: o.subtotal_cents, shippingCents: o.shipping_cents, totalCents: o.total_cents,
+  id: o.id, number: o.number, currency: o.currency, paymentMethod: o.payment_method, subtotalCents: o.subtotal_cents, shippingCents: o.shipping_cents, discountCents: o.discount_cents || 0, couponCode: o.coupon_code, guest: !o.customer_id, totalCents: o.total_cents,
   createdAt: o.created_at, note: o.note, contact: { name: o.contact_name, email: o.contact_email, phone: o.contact_phone },
   shipTo: { recipient: o.ship_recipient, phone: o.ship_phone, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, region: o.ship_region, postalCode: o.ship_postal_code, country: o.ship_country },
   sellerOrders,

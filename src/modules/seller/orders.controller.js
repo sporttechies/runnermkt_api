@@ -28,7 +28,7 @@ const list = wrap(async (req, res) => {
 });
 
 const get = wrap(async (req, res) => {
-  const r = (await query(`SELECT so.*, o.number, o.currency, o.payment_method, o.note, o.contact_name, o.contact_phone, o.contact_email, o.ship_recipient, o.ship_phone, o.ship_line1, o.ship_line2, o.ship_city, o.ship_region, o.ship_postal_code, o.ship_country,
+  const r = (await query(`SELECT so.*, o.number, o.currency, o.payment_method, o.coupon_code, o.note, o.contact_name, o.contact_phone, o.contact_email, o.ship_recipient, o.ship_phone, o.ship_line1, o.ship_line2, o.ship_city, o.ship_region, o.ship_postal_code, o.ship_country,
       (SELECT COALESCE(sum(quantity),0)::int FROM order_items i WHERE i.seller_order_id = so.id) AS item_count
       FROM seller_orders so JOIN orders o ON o.id = so.order_id WHERE so.id = $1 AND so.seller_id = $2`, [uuid(req.params.id), req.seller.id])).rows[0];
   if (!r) throw new HttpError(404, "Order not found");
@@ -38,7 +38,7 @@ const get = wrap(async (req, res) => {
 });
 
 const detail = (r, items, events) => ({
-    ...head(r), paymentMethod: r.payment_method, note: r.note, cancelledBy: r.cancelled_by, cancelReason: r.cancel_reason,
+    ...head(r), discountCents: r.discount_cents || 0, couponCode: r.coupon_code, paymentMethod: r.payment_method, note: r.note, cancelledBy: r.cancelled_by, cancelReason: r.cancel_reason,
     customer: { name: r.contact_name, phone: r.contact_phone, email: r.contact_email },
     shipTo: { recipient: r.ship_recipient, phone: r.ship_phone, line1: r.ship_line1, line2: r.ship_line2, city: r.ship_city, region: r.ship_region, postalCode: r.ship_postal_code, country: r.ship_country },
     items: items.map(itemOut), timeline: events.map(eventOut),

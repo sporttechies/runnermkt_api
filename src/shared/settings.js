@@ -24,6 +24,11 @@ const DEFS = {
     default: { shippingCents: 0, freeOverCents: null },
     schema: z.object({ shippingCents: z.number().int().min(0).max(10000000), freeOverCents: z.number().int().min(0).max(1000000000).nullable() }),
   },
+  // How many days after delivery a customer can ask to return items.
+  returns: {
+    default: { windowDays: 7 },
+    schema: z.object({ windowDays: z.number().int().min(0).max(90) }),
+  },
   // Who gets "new seller / new order" notices. Empty = the ADMIN_NOTIFY_EMAIL setting, then every active admin.
   notifications: {
     default: { adminEmails: [] },

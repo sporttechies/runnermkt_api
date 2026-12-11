@@ -119,4 +119,37 @@ function ledgerEntry(seller, entry, balanceCents) {
   });
 }
 
-module.exports = { orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
+function reviewPosted(reviewId) {
+  return run("reviewPosted", async () => {
+    const r = (await query(`SELECT * FROM reviews WHERE id = $1`, [reviewId])).rows[0];
+    if (!r) return;
+    const product = (await query(`SELECT name FROM products WHERE id = $1`, [r.product_id])).rows[0];
+    const seller = (await query(`SELECT contact_email FROM sellers WHERE id = $1`, [r.seller_id])).rows[0];
+    if (seller?.contact_email) sendMailSafe({ to: seller.contact_email, ...templates.reviewPosted({ review: r, product, seller }) });
+  });
+}
+async function loadReturn(returnId) {
+  const { loadReturns } = require("../../modules/orders/returns");
+  const r = (await query(`SELECT r.seller_order_id, so.seller_id, so.order_id FROM return_requests r JOIN seller_orders so ON so.id = r.seller_order_id WHERE r.id = $1`, [returnId])).rows[0];
+  if (!r) return null;
+  const ret = ((await loadReturns([r.seller_order_id])).get(r.seller_order_id) || []).find((x) => x.id === returnId);
+  const order = (await query(`SELECT * FROM orders WHERE id = $1`, [r.order_id])).rows[0];
+  const seller = (await query(`SELECT contact_email FROM sellers WHERE id = $1`, [r.seller_id])).rows[0];
+  return { ret, order, seller };
+}
+function returnRequested(returnId) {
+  return run("returnRequested", async () => {
+    const d = await loadReturn(returnId);
+    if (!d) return;
+    if (d.seller?.contact_email) sendMailSafe({ to: d.seller.contact_email, ...templates.returnRequested(d) });
+  });
+}
+function returnStatusChanged(returnId, status) {
+  return run("returnStatusChanged", async () => {
+    const d = await loadReturn(returnId);
+    const mail = d && templates.returnStatus({ ...d, status });
+    if (mail) sendMailSafe({ to: d.order.contact_email, ...mail });
+  });
+}
+
+module.exports = { reviewPosted, returnRequested, returnStatusChanged, orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };

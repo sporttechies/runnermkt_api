@@ -4,6 +4,8 @@ const { query } = require("../../config/db");
 const { HttpError } = require("../../shared/http-error");
 const { wrap, int } = require("../admin/util");
 const { cartBody, loadLines, summarise } = require("../orders/shared");
+const coupons = require("../orders/coupons");
+const { reviewOut } = require("../orders/reviews");
 
 const VISIBLE = `p.status = 'published' AND s.status = 'approved' AND a.account_status = 'active'
   AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.active)`;
@@ -18,13 +20,15 @@ const CARD_COLS = `p.id, p.slug, p.name, p.brand, p.summary, p.currency, p.featu
   (SELECT url FROM product_images i WHERE i.product_id = p.id ORDER BY i.sort_order, i.created_at LIMIT 1) AS image_url,
   (SELECT url FROM product_images i WHERE i.product_id = p.id ORDER BY i.sort_order, i.created_at OFFSET 1 LIMIT 1) AS image_url_2,
   (SELECT max(price_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active) AS price_to,
+  (SELECT round(avg(r.rating)::numeric, 1) FROM reviews r WHERE r.product_id = p.id AND r.status = 'published') AS rating_avg,
+  (SELECT count(*)::int FROM reviews r WHERE r.product_id = p.id AND r.status = 'published') AS rating_count,
   ${AVAIL} AS in_stock,
   (SELECT CASE WHEN count(*) = 1 AND bool_and(NOT v.track_stock OR v.stock > 0) THEN (array_agg(v.id::text))[1] END FROM product_variants v WHERE v.product_id = p.id AND v.active) AS quick_variant,
   (${AVAIL} AND NOT EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.active AND (NOT v.track_stock OR v.stock > v.low_stock_threshold))) AS low_stock`;
 
 const card = (r) => ({
   id: r.id, slug: r.slug, name: r.name, brand: r.brand, summary: r.summary, currency: r.currency, featured: r.featured,
-  priceFromCents: r.price_from, priceToCents: r.price_to, lowStock: r.low_stock, quickVariantId: r.quick_variant, compareAtCents: r.compare_at, imageUrl: r.image_url, hoverImageUrl: r.image_url_2, inStock: r.in_stock,
+  priceFromCents: r.price_from, priceToCents: r.price_to, lowStock: r.low_stock, quickVariantId: r.quick_variant, compareAtCents: r.compare_at, ratingAvg: r.rating_avg == null ? null : Number(r.rating_avg), ratingCount: r.rating_count, imageUrl: r.image_url, hoverImageUrl: r.image_url_2, inStock: r.in_stock,
   seller: { name: r.seller_name, slug: r.seller_slug }, category: r.category_slug ? { name: r.category_name, slug: r.category_slug } : null,
 });
 
@@ -53,6 +57,10 @@ const list = wrap(async (req, res) => {
   if (req.query.featured === "1") where.push("p.featured");
   if (req.query.inStock === "1") where.push(AVAIL);
   if (req.query.onSale === "1") where.push(`EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.active AND v.compare_at_cents > v.price_cents)`);
+  if (req.query.ids) {
+    const ids = String(req.query.ids).split(",").filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 60);
+    where.push(`p.id = ANY(${p(ids)}::uuid[])`);
+  }
   const min = Number(req.query.min), max = Number(req.query.max);
   if (Number.isFinite(min) && req.query.min !== "" && min > 0) where.push(`(SELECT min(price_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active) >= ${p(Math.round(min * 100))}`);
   if (Number.isFinite(max) && req.query.max !== "" && max > 0) where.push(`(SELECT min(price_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active) <= ${p(Math.round(max * 100))}`);
@@ -73,10 +81,22 @@ const cart = wrap(async (req, res) => {
   const b = cartBody.parse(req.body);
   const lines = await loadLines(b.items);
   const sum = await summarise(lines);
+  let coupon = null, discountCents = 0;
+  if (b.couponCode && b.couponCode.trim() && sum.subtotalCents > 0) {
+    try {
+      const r = await coupons.evaluate({ query }, b.couponCode, { subtotalCents: sum.subtotalCents, email: String(req.body.email || "").trim() || null });
+      discountCents = r.discountCents;
+      coupon = { code: r.coupon.code, description: r.coupon.description, discountCents };
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      coupon = { code: coupons.normalise(b.couponCode), error: e.message };
+    }
+  }
   res.json({
+    coupon, discountCents,
     lines: lines.map(safeLine),
     groups: sum.groups.map((g) => ({ ...g, lines: g.lines.map(safeLine) })),
-    subtotalCents: sum.subtotalCents, shippingCents: sum.shippingCents, totalCents: sum.totalCents, currency: sum.currencies[0] || "KES", mixedCurrencies: sum.currencies.length > 1,
+    subtotalCents: sum.subtotalCents, shippingCents: sum.shippingCents, totalCents: sum.totalCents - discountCents, currency: sum.currencies[0] || "KES", mixedCurrencies: sum.currencies.length > 1,
   });
 });
 
@@ -99,10 +119,11 @@ const detail = wrap(async (req, res) => {
       ? query(`SELECT ${CARD_COLS} ${FROM} WHERE ${VISIBLE} AND p.category_id = $1 AND p.id <> $2 ORDER BY p.featured DESC, p.published_at DESC NULLS LAST LIMIT 4`, [r.category_id, r.id])
       : { rows: [] },
   ]);
+  const rv = await ratingSummary(r.id);
   res.set("Cache-Control", "public, max-age=15");
   res.json({
     data: {
-      ...card(r), description: r.description, tags: r.tags,
+      ...card(r), rating: rv.summary, reviews: rv.list, description: r.description, tags: r.tags,
       seller: { name: r.seller_name, slug: r.seller_slug, description: r.seller_description, city: r.seller_city, country: r.seller_country, logoUrl: r.seller_logo },
       images: images.rows.map((i) => ({ id: i.id, url: i.url, alt: i.alt })),
       // Exact counts stay private; the store only learns "available", "only a few left" or "sold out".
@@ -115,6 +136,26 @@ const detail = wrap(async (req, res) => {
   });
 });
 
+async function ratingSummary(productId, limit = 10, offset = 0) {
+  const [dist, list] = await Promise.all([
+    query(`SELECT rating, count(*)::int AS n FROM reviews WHERE product_id = $1 AND status = 'published' GROUP BY rating`, [productId]),
+    query(`SELECT * FROM reviews WHERE product_id = $1 AND status = 'published' ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`, [productId]),
+  ]);
+  const counts = [0, 0, 0, 0, 0];
+  for (const d of dist.rows) counts[d.rating - 1] = d.n;
+  const count = counts.reduce((a, b) => a + b, 0);
+  const avg = count ? Math.round((counts.reduce((a, n, i) => a + n * (i + 1), 0) / count) * 10) / 10 : null;
+  return { summary: { avg, count, counts }, list: list.rows.map(reviewOut) };
+}
+const reviews = wrap(async (req, res) => {
+  const p = (await query(`SELECT p.id FROM products p JOIN sellers s ON s.id = p.seller_id JOIN auth_accounts a ON a.id = s.account_id WHERE p.slug = $1 AND ${VISIBLE}`, [String(req.params.slug).slice(0, 120)])).rows[0];
+  if (!p) throw new HttpError(404, "This product isn't available");
+  const page = int(req.query.page, 1, 1, 1000);
+  const r = await ratingSummary(p.id, 10, (page - 1) * 10);
+  res.set("Cache-Control", "public, max-age=15");
+  res.json({ rating: r.summary, data: r.list, page, pages: Math.max(1, Math.ceil(r.summary.count / 10)) });
+});
+
 const seller = wrap(async (req, res) => {
   const s = (await query(
     `SELECT s.id, s.slug, s.name, s.description, s.logo_url, s.city, s.country, s.website_url, s.approved_at
@@ -124,4 +165,4 @@ const seller = wrap(async (req, res) => {
   res.json({ data: { slug: s.slug, name: s.name, description: s.description, logoUrl: s.logo_url, city: s.city, country: s.country, websiteUrl: s.website_url, since: s.approved_at } });
 });
 
-module.exports = { cart, categories, list, home, detail, seller };
+module.exports = { reviews, cart, categories, list, home, detail, seller };
