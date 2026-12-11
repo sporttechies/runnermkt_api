@@ -7,6 +7,7 @@ const MAX_LINES = 40, MAX_QTY = 99;
 const cartBody = z.object({
   items: z.array(z.object({ variantId: z.string().uuid(), quantity: z.coerce.number().int().min(1).max(MAX_QTY) })).max(MAX_LINES),
   couponCode: z.string().trim().max(40).optional().nullable(),
+  paymentMethod: z.enum(["cod", "mpesa", "paystack", "invoice"]).optional(),
 });
 
 /** Merges duplicate options into one line. */
@@ -76,7 +77,7 @@ const sellerOrderOut = (so, items, events = [], internal = false) => ({
   ...(internal ? { commissionBps: so.commission_bps, commissionCents: so.commission_cents } : {}),
 });
 const orderOut = (o, sellerOrders) => ({
-  id: o.id, number: o.number, currency: o.currency, paymentMethod: o.payment_method, subtotalCents: o.subtotal_cents, shippingCents: o.shipping_cents, discountCents: o.discount_cents || 0, couponCode: o.coupon_code, guest: !o.customer_id, totalCents: o.total_cents,
+  id: o.id, number: o.number, currency: o.currency, paymentMethod: o.payment_method, paymentStatus: o.payment_status, paidAt: o.paid_at, refundedCents: o.refunded_cents || 0, subtotalCents: o.subtotal_cents, shippingCents: o.shipping_cents, discountCents: o.discount_cents || 0, couponCode: o.coupon_code, guest: !o.customer_id, totalCents: o.total_cents,
   createdAt: o.created_at, note: o.note, contact: { name: o.contact_name, email: o.contact_email, phone: o.contact_phone },
   shipTo: { recipient: o.ship_recipient, phone: o.ship_phone, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, region: o.ship_region, postalCode: o.ship_postal_code, country: o.ship_country },
   sellerOrders,

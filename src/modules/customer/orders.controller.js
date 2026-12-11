@@ -19,7 +19,7 @@ const place = wrap(async (req, res) => {
   if (!addr) throw new HttpError(400, "That delivery address wasn't found. Please choose another.");
   const customer = (await query(`SELECT phone FROM customers WHERE account_id = $1`, [req.user.id])).rows[0];
   const full = await createOrder({
-    customerId: req.user.id, items: b.items, note: b.note, couponCode: b.couponCode,
+    customerId: req.user.id, items: b.items, note: b.note, couponCode: b.couponCode, paymentMethod: b.paymentMethod,
     contact: { name: req.user.name, email: req.user.email, phone: customer?.phone || addr.phone },
     address: { recipient: addr.recipient, phone: addr.phone, line1: addr.line1, line2: addr.line2, city: addr.city, region: addr.region, postalCode: addr.postal_code, country: addr.country },
   });
@@ -46,4 +46,9 @@ const cancel = wrap(async (req, res) => res.json({ data: await actions.cancelPar
 const review = wrap(async (req, res) => res.json({ data: await actions.review(await own(req), req.body) }));
 const returnReq = wrap(async (req, res) => res.status(201).json({ data: await actions.returnItems(await own(req), uuid(req.params.sellerOrderId), req.body) }));
 
-module.exports = { place, list, get, cancel, review, returnReq };
+const payMpesa = wrap(async (req, res) => res.json({ data: await actions.payMpesa(await own(req), req.body?.phone) }));
+const payPaystack = wrap(async (req, res) => res.json(await actions.payPaystack(await own(req))));
+const payCheck = wrap(async (req, res) => res.json({ data: await actions.checkPayment(await own(req)) }));
+const invoiceClaim = wrap(async (req, res) => res.json({ data: await actions.claimInvoice(await own(req), req.body?.reference) }));
+
+module.exports = { place, list, get, cancel, review, returnReq, payMpesa, payPaystack, payCheck, invoiceClaim };

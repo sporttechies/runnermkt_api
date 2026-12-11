@@ -25,7 +25,7 @@ const guestBody = cartBody.extend({
 const place = wrap(async (req, res) => {
   const b = guestBody.parse(req.body);
   const full = await createOrder({
-    customerId: null, items: b.items, note: b.note, couponCode: b.couponCode, contact: b.contact,
+    customerId: null, items: b.items, note: b.note, couponCode: b.couponCode, paymentMethod: b.paymentMethod, contact: b.contact,
     address: { recipient: b.contact.name, phone: b.contact.phone, ...b.address },
   });
   res.status(201).json({ data: full });
@@ -47,4 +47,9 @@ const cancel = wrap(async (req, res) => res.json({ data: await actions.cancelPar
 const review = wrap(async (req, res) => res.json({ data: await actions.review(await find(req.body), req.body) }));
 const returnReq = wrap(async (req, res) => res.status(201).json({ data: await actions.returnItems(await find(req.body), uuid(req.body.sellerOrderId), req.body) }));
 
-module.exports = { place, track, cancel, review, returnReq };
+const payMpesa = wrap(async (req, res) => res.json({ data: await actions.payMpesa(await find(req.body), req.body.phone) }));
+const payPaystack = wrap(async (req, res) => res.json(await actions.payPaystack(await find(req.body))));
+const payCheck = wrap(async (req, res) => res.json({ data: await actions.checkPayment(await find(req.body)) }));
+const invoiceClaim = wrap(async (req, res) => res.json({ data: await actions.claimInvoice(await find(req.body), req.body.reference) }));
+
+module.exports = { place, track, cancel, review, returnReq, payMpesa, payPaystack, payCheck, invoiceClaim };

@@ -18,6 +18,10 @@ router.get("/orders/:number", c.customerOnly, o.get);
 router.post("/orders/:number/seller-orders/:sellerOrderId/cancel", c.customerOnly, o.cancel);
 router.post("/orders/:number/seller-orders/:sellerOrderId/returns", c.customerOnly, o.returnReq);
 router.post("/orders/:number/reviews", c.customerOnly, o.review);
+router.post("/orders/:number/pay/mpesa", c.customerOnly, rateLimit({ name: "pay-start", windowMs: 60 * 1000, max: 10, message: "Too many payment attempts. Please wait a minute." }), o.payMpesa);
+router.post("/orders/:number/pay/paystack", c.customerOnly, rateLimit({ name: "pay-start", windowMs: 60 * 1000, max: 10, message: "Too many payment attempts. Please wait a minute." }), o.payPaystack);
+router.post("/orders/:number/pay/check", c.customerOnly, o.payCheck);
+router.post("/orders/:number/invoice/claim", c.customerOnly, o.invoiceClaim);
 
 router.get("/wishlist", c.customerOnly, w.ids);
 router.post("/wishlist/merge", c.customerOnly, w.merge);

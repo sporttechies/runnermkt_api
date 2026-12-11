@@ -9,6 +9,7 @@ const { orderOut, loadSellerOrders } = require("./shared");
 const { withTx, restock, event } = require("./fulfil");
 const { loadReturns, requestReturn } = require("./returns");
 const { submitReview } = require("./reviews");
+const pay = require("../payments/core");
 
 /** The order as the buyer sees it: parts, items (with "already reviewed" flags) and any returns. */
 async function view(o) {
@@ -27,7 +28,8 @@ async function view(o) {
     p.returnUntil = p.status === "delivered" ? new Date(until).toISOString() : null;
     p.canReturn = p.status === "delivered" && Date.now() <= until;
   }
-  return orderOut(o, parts);
+  const [invoice, payment] = await Promise.all([pay.loadInvoice(o), pay.paymentView(o)]);
+  return { ...orderOut(o, parts), invoice, payment };
 }
 
 const cancelBody = z.object({ reason: opt(300) });
@@ -61,4 +63,9 @@ async function returnItems(o, sellerOrderId, input) {
   return view(o);
 }
 
-module.exports = { view, cancelPart, review, returnItems };
+const payMpesa = async (o, phone) => { await pay.startMpesa(o, phone); return view(o); };
+const payPaystack = async (o) => ({ url: (await pay.startPaystack(o)).url });
+const checkPayment = async (o) => { if (o.payment_method === "mpesa") await pay.checkMpesa(o); return view((await query(`SELECT * FROM orders WHERE id = $1`, [o.id])).rows[0]); };
+const claimInvoice = async (o, ref) => { await pay.claimInvoice(o, ref); return view(o); };
+
+module.exports = { view, cancelPart, review, returnItems, payMpesa, payPaystack, checkPayment, claimInvoice };

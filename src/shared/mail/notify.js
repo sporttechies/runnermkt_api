@@ -89,7 +89,7 @@ function productReviewed(product, seller, outcome, note) {
 /** order: the full order (with sellerOrders). sellers: [{ id, email }] for each seller involved. */
 function orderPlaced(order, sellers) {
   return run("orderPlaced", async () => {
-    sendMailSafe({ to: order.contact.email, ...templates.orderConfirmation({ order }) });
+    sendMailSafe({ to: order.contact.email, ...templates.orderConfirmation({ order, invoice: await require("../../modules/payments/core").loadInvoice({ id: order.id, payment_status: order.paymentStatus, paid_at: order.paidAt }) }) });
     for (const so of order.sellerOrders) {
       const s = sellers.find((x) => x.id === so.seller.id);
       if (s?.email) sendMailSafe({ to: s.email, ...templates.sellerNewOrder({ order, sellerOrder: so }) });
@@ -152,4 +152,37 @@ function returnStatusChanged(returnId, status) {
   });
 }
 
-module.exports = { reviewPosted, returnRequested, returnStatusChanged, orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
+/** Loads an order the way templates expect it (with parts) for jobs that only know the id. */
+async function fullOrder(orderId) {
+  const { orderOut, loadSellerOrders } = require("../../modules/orders/shared");
+  const o = (await query(`SELECT * FROM orders WHERE id = $1`, [orderId])).rows[0];
+  if (!o) return null;
+  return orderOut(o, (await loadSellerOrders([o.id])).get(o.id) || []);
+}
+function paymentReceived(orderId) {
+  return run("paymentReceived", async () => {
+    const order = await fullOrder(orderId);
+    if (!order) return;
+    sendMailSafe({ to: order.contact.email, ...templates.paymentReceived({ order }) });
+    for (const so of order.sellerOrders.filter((s) => s.status === "pending")) {
+      const email = (await query(`SELECT contact_email FROM sellers WHERE id = $1`, [so.seller.id])).rows[0]?.contact_email;
+      if (email) sendMailSafe({ to: email, ...templates.sellerPaid({ order, sellerOrder: so }) });
+    }
+  });
+}
+function invoiceClaimed(orderId) {
+  return run("invoiceClaimed", async () => {
+    const order = await fullOrder(orderId);
+    const inv = (await query(`SELECT customer_reference FROM invoices WHERE order_id = $1`, [orderId])).rows[0];
+    const to = await adminEmails();
+    if (order && inv && to.length) sendMailSafe({ to, ...templates.invoiceClaimed({ order, reference: inv.customer_reference }) });
+  });
+}
+function orderExpired(orderId) {
+  return run("orderExpired", async () => {
+    const order = await fullOrder(orderId);
+    if (order) sendMailSafe({ to: order.contact.email, ...templates.orderExpired({ order }) });
+  });
+}
+
+module.exports = { paymentReceived, invoiceClaimed, orderExpired, reviewPosted, returnRequested, returnStatusChanged, orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };

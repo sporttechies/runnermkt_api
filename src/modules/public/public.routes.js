@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const c = require("./public.controller");
 const g = require("./guest.controller");
+const pay = require("../payments/public.controller");
 const { rateLimit } = require("../../shared/middleware/rate-limit");
 
 // Generous: enough for a busy shopper, low enough to slow down scrapers.
@@ -21,5 +22,16 @@ router.post("/track", lookup, g.track);
 router.post("/track/cancel", lookup, g.cancel);
 router.post("/track/reviews", lookup, g.review);
 router.post("/track/returns", lookup, g.returnReq);
+const start = rateLimit({ name: "pay-start", windowMs: 60 * 1000, max: 10, message: "Too many payment attempts. Please wait a minute." });
+router.post("/track/pay/mpesa", start, g.payMpesa);
+router.post("/track/pay/paystack", start, g.payPaystack);
+router.post("/track/pay/check", lookup, g.payCheck);
+router.post("/track/invoice-claim", lookup, g.invoiceClaim);
+
+// Payments: what the store may offer, and the calls providers make to us.
+router.get("/payment-methods", pay.methods);
+router.post("/payments/mpesa/callback/:secret", pay.mpesaCallback);
+router.post("/payments/paystack/webhook", pay.paystackWebhook);
+router.post("/payments/paystack/verify", lookup, pay.paystackVerify);
 
 module.exports = router;

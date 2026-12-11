@@ -29,6 +29,22 @@ const DEFS = {
     default: { windowDays: 7 },
     schema: z.object({ windowDays: z.number().int().min(0).max(90) }),
   },
+  // How customers can pay, and the bank / paybill / till details printed on invoices. (Secret keys for M-Pesa and Paystack live in the server .env, never here.)
+  payments: {
+    default: {
+      methods: { cod: true, mpesa: false, paystack: false, invoice: false },
+      invoiceDueDays: 3,
+      bank: { bankName: "", accountName: "", accountNumber: "", branch: "", swift: "", paybill: "", paybillAccount: "", till: "", instructions: "" },
+    },
+    schema: z.object({
+      methods: z.object({ cod: z.boolean(), mpesa: z.boolean(), paystack: z.boolean(), invoice: z.boolean() }),
+      invoiceDueDays: z.number().int().min(1).max(30),
+      bank: z.object({
+        bankName: z.string().trim().max(80), accountName: z.string().trim().max(80), accountNumber: z.string().trim().max(80), branch: z.string().trim().max(80), swift: z.string().trim().max(40),
+        paybill: z.string().trim().max(20), paybillAccount: z.string().trim().max(40), till: z.string().trim().max(20), instructions: z.string().trim().max(500),
+      }),
+    }).refine((v) => Object.values(v.methods).some(Boolean), { message: "Keep at least one payment method switched on", path: ["methods"] }),
+  },
   // Who gets "new seller / new order" notices. Empty = the ADMIN_NOTIFY_EMAIL setting, then every active admin.
   notifications: {
     default: { adminEmails: [] },

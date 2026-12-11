@@ -166,18 +166,62 @@ const itemRows = (items, cur) => `<table role="presentation" width="100%" cellpa
   `<tr><td style="padding:6px 0;border-bottom:1px solid #eef2f5">${esc(i.name)}<br><span style="color:#64748b;font-size:12px">${esc(i.label)} &times; ${i.quantity}</span></td><td align="right" style="padding:6px 0;border-bottom:1px solid #eef2f5;white-space:nowrap">${esc(money(i.lineTotalCents, cur))}</td></tr>`).join("")}</table>`;
 const addressText = (a) => [a.recipient, a.line1, a.line2, [a.city, a.region].filter(Boolean).join(", "), a.country, a.phone].filter(Boolean).join(", ");
 
-function orderConfirmation({ order }) {
+const bankLines = (bank) => [
+  bank.bankName && ["Bank", bank.bankName], bank.accountName && ["Account name", bank.accountName], bank.accountNumber && ["Account number", bank.accountNumber], bank.branch && ["Branch", bank.branch], bank.swift && ["SWIFT code", bank.swift],
+  bank.paybill && ["M-Pesa paybill", bank.paybill], bank.paybill && bank.paybillAccount && ["Paybill account", bank.paybillAccount], bank.till && ["M-Pesa till", bank.till],
+].filter(Boolean);
+
+function orderConfirmation({ order, invoice }) {
   const parts = order.sellerOrders.map((so) => `<p style="margin:18px 0 0"><strong>Sold by ${esc(so.seller.name)}</strong></p>${itemRows(so.items, order.currency)}<p style="margin:0;color:#64748b;font-size:13px">Delivery: ${so.shippingCents ? esc(money(so.shippingCents, order.currency)) : "Free"}</p>`).join("");
+  const m = order.paymentMethod;
+  const how = m === "cod" ? "You'll pay <strong>on delivery</strong>."
+    : m === "invoice" ? `Your invoice <strong>${esc(invoice?.number || "")}</strong> is below. We'll process your order as soon as we receive your payment${invoice?.dueAt ? ` (please pay by ${esc(new Date(invoice.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }))})` : ""}.`
+    : "Please complete your payment to get your order moving. Unpaid orders are cancelled after a while.";
+  const bank = m === "invoice" && invoice ? detailsTable([...bankLines(invoice.bank), ["Pay exactly", money(order.totalCents, order.currency)], ["Use as reference", order.number], invoice.bank.instructions ? ["Note", invoice.bank.instructions] : null]) : "";
   return {
     subject: `Order ${order.number} received`,
     html: layout({
-      preheader: `We've sent your order to ${order.sellerOrders.length === 1 ? "the seller" : "the sellers"}.`,
+      preheader: m === "cod" ? `We've sent your order to ${order.sellerOrders.length === 1 ? "the seller" : "the sellers"}.` : "One more step: payment.",
       heading: `Thanks for your order, ${order.contact.name.split(" ")[0]}`,
-      bodyHtml: `<p>Your order <strong>${esc(order.number)}</strong> has been sent to the seller${order.sellerOrders.length === 1 ? "" : "s"}. You'll pay <strong>on delivery</strong>.</p>${parts}
-        ${detailsTable([order.discountCents ? [`Coupon ${order.couponCode}`, `- ${money(order.discountCents, order.currency)}`] : null, ["Total to pay", money(order.totalCents, order.currency)], ["Deliver to", addressText(order.shipTo)]])}`,
+      bodyHtml: `<p>Your order <strong>${esc(order.number)}</strong> has been received. ${how}</p>${bank}${parts}
+        ${detailsTable([order.discountCents ? [`Coupon ${order.couponCode}`, `- ${money(order.discountCents, order.currency)}`] : null, [m === "cod" ? "Total to pay" : "Total", money(order.totalCents, order.currency)], ["Deliver to", addressText(order.shipTo)]])}`,
+      cta: { label: m === "cod" ? "View my order" : m === "invoice" ? "View my invoice" : "Pay now", href: orderLink(order) },
+    }),
+    text: `Order ${order.number} received. Total: ${money(order.totalCents, order.currency)}. ${m === "invoice" && invoice ? `Invoice ${invoice.number}. ${bankLines(invoice.bank).map(([k, v]) => `${k}: ${v}`).join("; ")}. ` : ""}${orderLink(order)}`,
+  };
+}
+
+function paymentReceived({ order }) {
+  return {
+    subject: `Payment received for order ${order.number}`,
+    html: layout({
+      preheader: "Thank you. The seller can now start on your order.",
+      heading: "We received your payment",
+      bodyHtml: `<p>Thank you! We received your payment for order <strong>${esc(order.number)}</strong>. The sellers have been told and will start on your order.</p>${detailsTable([["Order", order.number], ["Paid", money(order.totalCents, order.currency)]])}`,
       cta: { label: "View my order", href: orderLink(order) },
     }),
-    text: `Order ${order.number} received. Total to pay on delivery: ${money(order.totalCents, order.currency)}. ${orderLink(order)}`,
+    text: `Payment received for order ${order.number}. ${orderLink(order)}`,
+  };
+}
+function sellerPaid({ order, sellerOrder: so }) {
+  return {
+    subject: `Order ${order.number} is paid`,
+    html: layout({ preheader: "You can confirm it now.", heading: "This order is paid", bodyHtml: `<p>The customer paid RunnerMKT for order <strong>${esc(order.number)}</strong>, so you can confirm it and get it ready. RunnerMKT will pay you your share after delivery.</p>${detailsTable([["Your items and delivery", money(so.subtotalCents + so.shippingCents, order.currency)]])}`, cta: { label: "Open order", href: `${vendorUrl()}/orders/${so.id}` } }),
+    text: `Order ${order.number} is paid. ${vendorUrl()}/orders/${so.id}`,
+  };
+}
+function invoiceClaimed({ order, reference }) {
+  return {
+    subject: `Customer says order ${order.number} is paid`,
+    html: layout({ preheader: "Please check and confirm.", heading: "A customer says they paid an invoice", bodyHtml: `${detailsTable([["Order", order.number], ["Customer", order.contact.name], ["Amount", money(order.totalCents, order.currency)], ["Their reference", reference]])}<p>Check your bank, paybill or till, then confirm the payment in the admin console.</p>`, cta: { label: "Open payments", href: `${adminUrl()}/payments` } }),
+    text: `Order ${order.number}: customer reference ${reference}. ${adminUrl()}/payments`,
+  };
+}
+function orderExpired({ order }) {
+  return {
+    subject: `Order ${order.number} was cancelled`,
+    html: layout({ preheader: "We didn't receive the payment in time.", heading: "Your order was cancelled", bodyHtml: `<p>We didn't receive the payment for order <strong>${esc(order.number)}</strong> in time, so we cancelled it and put the items back on the shelf.</p><p>If you already paid, please reply to this email or contact us with your payment details and we'll sort it out straight away.</p>`, cta: { label: "Back to the shop", href: storeUrl() } }),
+    text: `Order ${order.number} was cancelled because we didn't receive the payment in time.`,
   };
 }
 
@@ -208,7 +252,7 @@ function adminNewOrder({ order }) {
 }
 
 function orderCancelled({ order, sellerOrder: so, by, forSeller }) {
-  const who = { customer: "the customer", seller: "the seller", admin: "RunnerMKT" }[by] || "someone";
+  const who = { customer: "the customer", seller: "the seller", admin: "RunnerMKT", system: "RunnerMKT because the payment was not received in time" }[by] || "someone";
   return {
     subject: `Order ${order.number} cancelled${forSeller ? "" : ` (${so.seller.name})`}`,
     html: layout({
@@ -305,6 +349,6 @@ function returnStatus({ ret, order, status }) {
 }
 
 module.exports = {
-  reviewPosted, returnRequested, returnStatus, orderStatus, ledgerEntry, orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
+  paymentReceived, sellerPaid, invoiceClaimed, orderExpired, bankLines, reviewPosted, returnRequested, returnStatus, orderStatus, ledgerEntry, orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
   adminProductSubmitted, productReviewed,
   sellerApplicationReceived, adminNewSeller, sellerStatus, esc, layout, detailsTable, storeUrl, vendorUrl, adminUrl, securityLink, verifyEmail, passwordReset, staffInvite };

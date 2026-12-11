@@ -10,7 +10,7 @@ const STATUSES = ["pending", "confirmed", "shipped", "delivered", "cancelled"];
 
 const head = (r) => ({
   id: r.id, number: r.number, status: r.status, createdAt: r.created_at, totalCents: r.total_cents, subtotalCents: r.subtotal_cents, shippingCents: r.shipping_cents,
-  currency: r.currency, itemCount: r.item_count, customerName: r.contact_name,
+  currency: r.currency, itemCount: r.item_count, customerName: r.contact_name, paymentMethod: r.payment_method, paymentStatus: r.payment_status,
 });
 
 const list = wrap(async (req, res) => {
@@ -22,13 +22,13 @@ const list = wrap(async (req, res) => {
   const base = `FROM seller_orders so JOIN orders o ON o.id = so.order_id WHERE ${where.join(" AND ")}`;
   const total = (await query(`SELECT count(*)::int AS n ${base}`, vals)).rows[0].n;
   const { rows } = await query(
-    `SELECT so.*, o.number, o.currency, o.contact_name, (SELECT COALESCE(sum(quantity),0)::int FROM order_items i WHERE i.seller_order_id = so.id) AS item_count
+    `SELECT so.*, o.number, o.currency, o.contact_name, o.payment_method, o.payment_status, (SELECT COALESCE(sum(quantity),0)::int FROM order_items i WHERE i.seller_order_id = so.id) AS item_count
        ${base} ORDER BY so.created_at DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`, vals);
   res.json({ total, page, pages: Math.max(1, Math.ceil(total / limit)), data: rows.map(head) });
 });
 
 const get = wrap(async (req, res) => {
-  const r = (await query(`SELECT so.*, o.number, o.currency, o.payment_method, o.coupon_code, o.note, o.contact_name, o.contact_phone, o.contact_email, o.ship_recipient, o.ship_phone, o.ship_line1, o.ship_line2, o.ship_city, o.ship_region, o.ship_postal_code, o.ship_country,
+  const r = (await query(`SELECT so.*, o.number, o.currency, o.payment_method, o.payment_status, o.coupon_code, o.note, o.contact_name, o.contact_phone, o.contact_email, o.ship_recipient, o.ship_phone, o.ship_line1, o.ship_line2, o.ship_city, o.ship_region, o.ship_postal_code, o.ship_country,
       (SELECT COALESCE(sum(quantity),0)::int FROM order_items i WHERE i.seller_order_id = so.id) AS item_count
       FROM seller_orders so JOIN orders o ON o.id = so.order_id WHERE so.id = $1 AND so.seller_id = $2`, [uuid(req.params.id), req.seller.id])).rows[0];
   if (!r) throw new HttpError(404, "Order not found");

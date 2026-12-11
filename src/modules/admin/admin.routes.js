@@ -12,6 +12,7 @@ const catalogue = require("./catalogue.controller");
 const orders = require("./orders.controller");
 const finance = require("./finance.controller");
 const eng = require("./engagement.controller");
+const pays = require("./payments.controller");
 
 const staffOnly = requireRole("admin", "owner");
 const ownerOnly = requireRole("owner");
@@ -47,6 +48,11 @@ router.get("/returns", staffOnly, eng.returnList);
 router.post("/returns/:id/transition", staffOnly, eng.returnTransition);
 router.get("/reviews", staffOnly, eng.reviewList);
 router.post("/reviews/:id/status", staffOnly, eng.reviewStatus);
+
+router.get("/payments", staffOnly, pays.list);
+router.get("/payments/status", staffOnly, pays.status);
+router.post("/orders/:id/payment", staffOnly, pays.markPaid);
+router.post("/orders/:id/refund", staffOnly, pays.refund);
 
 router.get("/finance", staffOnly, finance.overview);
 router.get("/finance/:sellerId", staffOnly, finance.seller);

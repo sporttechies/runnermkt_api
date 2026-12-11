@@ -16,14 +16,14 @@ const list = wrap(async (req, res) => {
     `SELECT o.*, (SELECT json_agg(json_build_object('seller', s.name, 'status', so.status) ORDER BY so.created_at) FROM seller_orders so JOIN sellers s ON s.id = so.seller_id WHERE so.order_id = o.id) AS parts
        FROM orders o WHERE ${where.join(" AND ")} ORDER BY o.created_at DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`, vals);
   res.json({ total, page, pages: Math.max(1, Math.ceil(total / limit)), data: rows.map((o) => ({
-    id: o.id, number: o.number, createdAt: o.created_at, totalCents: o.total_cents, currency: o.currency, customerName: o.contact_name, customerEmail: o.contact_email, parts: o.parts || [],
+    id: o.id, number: o.number, createdAt: o.created_at, totalCents: o.total_cents, currency: o.currency, customerName: o.contact_name, customerEmail: o.contact_email, paymentMethod: o.payment_method, paymentStatus: o.payment_status, parts: o.parts || [],
   })) });
 });
 
 const get = wrap(async (req, res) => {
   const o = (await query(`SELECT * FROM orders WHERE id = $1`, [uuid(req.params.id)])).rows[0];
   if (!o) throw new HttpError(404, "Order not found");
-  res.json({ data: orderOut(o, (await loadSellerOrders([o.id], { internal: true })).get(o.id) || []) });
+  res.json({ data: { ...orderOut(o, (await loadSellerOrders([o.id], { internal: true })).get(o.id) || []), ...(await require("./payments.controller").orderPayments(o)) } });
 });
 
 /** The team can cancel a seller's part of an order any time before it is delivered (a seller who disappeared, a complaint...). */
