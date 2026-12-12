@@ -14,6 +14,7 @@ const finance = require("./finance.controller");
 const eng = require("./engagement.controller");
 const pays = require("./payments.controller");
 const delivery = require("./delivery.controller");
+const brands = require("./brands.controller");
 
 const staffOnly = requireRole("admin", "owner");
 const ownerOnly = requireRole("owner");
@@ -32,6 +33,10 @@ router.get("/categories", staffOnly, catalogue.categoryList);
 router.post("/categories", staffOnly, catalogue.categoryCreate);
 router.patch("/categories/:id", staffOnly, catalogue.categoryUpdate);
 router.delete("/categories/:id", staffOnly, catalogue.categoryDelete);
+router.get("/brands", staffOnly, brands.list);
+router.post("/brands", staffOnly, brands.create);
+router.patch("/brands/:id", staffOnly, brands.update);
+router.delete("/brands/:id", staffOnly, brands.remove);
 router.get("/products", staffOnly, catalogue.productList);
 router.get("/products/:id", staffOnly, catalogue.productGet);
 router.patch("/products/:id", staffOnly, catalogue.productUpdate);

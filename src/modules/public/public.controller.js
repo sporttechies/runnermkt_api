@@ -40,6 +40,12 @@ const categories = wrap(async (_req, res) => {
   res.json({ data: rows.map((c) => ({ slug: c.slug, name: c.name, description: c.description, imageUrl: c.image_url, productCount: c.product_count })) });
 });
 
+const brands = wrap(async (_req, res) => {
+  const { rows } = await query(`SELECT b.slug, b.name, b.image_url, (SELECT count(*)::int FROM products p JOIN sellers s ON s.id = p.seller_id JOIN auth_accounts a ON a.id = s.account_id WHERE lower(p.brand) = lower(b.name) AND ${VISIBLE}) AS product_count FROM brands b WHERE b.active ORDER BY b.sort_order, lower(b.name)`);
+  res.set("Cache-Control", "public, max-age=30");
+  res.json({ data: rows.map((b) => ({ slug: b.slug, name: b.name, imageUrl: b.image_url, productCount: b.product_count })) });
+});
+
 const SORTS = {
   newest: "p.published_at DESC NULLS LAST, p.id",
   price_asc: "price_from ASC, p.id",
@@ -53,6 +59,7 @@ const list = wrap(async (req, res) => {
   const q = String(req.query.q || "").trim().slice(0, 80);
   if (q) { const l = p(`%${q.replace(/[%_\\]/g, "\\$&")}%`); where.push(`(p.name ILIKE ${l} OR p.brand ILIKE ${l} OR p.summary ILIKE ${l} OR s.name ILIKE ${l} OR EXISTS (SELECT 1 FROM unnest(p.tags) t WHERE t ILIKE ${l}))`); }
   if (req.query.category) where.push(`c.slug = ${p(String(req.query.category).slice(0, 80))} AND c.active`);
+  if (req.query.brand) where.push(`lower(p.brand) = (SELECT lower(name) FROM brands WHERE slug = ${p(String(req.query.brand).slice(0, 80))})`);
   if (req.query.seller) where.push(`s.slug = ${p(String(req.query.seller).slice(0, 80))}`);
   if (req.query.featured === "1") where.push("p.featured");
   if (req.query.inStock === "1") where.push(AVAIL);
@@ -173,4 +180,4 @@ const deliveryPoints = wrap(async (_req, res) => {
   res.json({ data: rows.map(pointOut) });
 });
 
-module.exports = { deliveryPoints, reviews, cart, categories, list, home, detail, seller };
+module.exports = { brands, deliveryPoints, reviews, cart, categories, list, home, detail, seller };
