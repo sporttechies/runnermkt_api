@@ -3,6 +3,7 @@ const { rateLimit } = require("../../shared/middleware/rate-limit");
 const c = require("./customer.controller");
 const o = require("./orders.controller");
 const w = require("./wishlist.controller");
+const cart = require("./cart.controller");
 
 router.post("/register", rateLimit({ name: "customer-register", windowMs: 60 * 60 * 1000, max: 20, message: "Too many sign-ups from this network. Please try again later." }), c.register);
 router.get("/me", c.customerOnly, c.me);
@@ -29,3 +30,7 @@ router.put("/wishlist/:productId", c.customerOnly, w.add);
 router.delete("/wishlist/:productId", c.customerOnly, w.remove);
 
 module.exports = router;
+
+router.get("/cart", c.customerOnly, cart.get);
+router.put("/cart", c.customerOnly, cart.put);
+router.post("/cart/merge", c.customerOnly, cart.merge);

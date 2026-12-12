@@ -23,6 +23,8 @@ const place = wrap(async (req, res) => {
     contact: { name: req.user.name, email: req.user.email, phone },
     deliveryPointId: b.deliveryPointId, deliveryNote: b.deliveryNote,
   });
+  // Whatever was just ordered no longer belongs in the saved cart (on any device).
+  await query(`DELETE FROM cart_items WHERE account_id = $1 AND variant_id = ANY($2::uuid[])`, [req.user.id, b.items.map((i) => i.variantId)]).catch(() => {});
   res.status(201).json({ data: full });
 });
 
