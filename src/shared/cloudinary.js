@@ -12,6 +12,7 @@ const {
 
 // Node's built-in fetch gives up connecting after 10 s, which is too short on slow or filtered networks.
 // We allow 30 s, and follow HTTPS_PROXY when the machine sits behind a company proxy.
+//ipv4
 const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
 const direct = new Agent({
   connect: {
