@@ -6,11 +6,11 @@ const { itemOut, eventOut, orderOut, loadSellerOrders } = require("../orders/sha
 const { applyAction, transitionBody } = require("../orders/fulfil");
 const notify = require("../../shared/mail/notify");
 
-const STATUSES = ["pending", "confirmed", "shipped", "delivered", "cancelled"];
+const STATUSES = ["pending", "confirmed", "received", "packed", "out_for_delivery", "delivered", "cancelled"];
 
 const head = (r) => ({
   id: r.id, number: r.number, status: r.status, createdAt: r.created_at, totalCents: r.total_cents, subtotalCents: r.subtotal_cents, shippingCents: r.shipping_cents,
-  currency: r.currency, itemCount: r.item_count, customerName: r.contact_name, paymentMethod: r.payment_method, paymentStatus: r.payment_status,
+  currency: r.currency, itemCount: r.item_count, customerName: String(r.contact_name || "").split(" ")[0], paymentMethod: r.payment_method, paymentStatus: r.payment_status,
 });
 
 const list = wrap(async (req, res) => {
@@ -34,15 +34,20 @@ const get = wrap(async (req, res) => {
   if (!r) throw new HttpError(404, "Order not found");
   const items = (await query(`SELECT * FROM order_items WHERE seller_order_id = $1 ORDER BY product_name, variant_label`, [r.id])).rows;
   const events = (await query(`SELECT * FROM order_events WHERE seller_order_id = $1 ORDER BY id`, [r.id])).rows;
-  res.json({ data: detail(r, items, events) });
+  res.json({ data: { ...detail(r, items, events), dropOff: await dropOff() } });
 });
+
+/** Where sellers bring confirmed items: the RunnerMKT pickup station. */
+async function dropOff() {
+  const p = (await query(`SELECT name, description FROM delivery_points WHERE type = 'pickup' AND active ORDER BY sort_order LIMIT 1`)).rows[0];
+  return p ? { name: p.name, description: p.description } : null;
+}
 
 const detail = (r, items, events) => ({
     ...head(r), discountCents: r.discount_cents || 0, couponCode: r.coupon_code, paymentMethod: r.payment_method, note: r.note, cancelledBy: r.cancelled_by, cancelReason: r.cancel_reason,
-    customer: { name: r.contact_name, phone: r.contact_phone, email: r.contact_email },
-    shipTo: { recipient: r.ship_recipient, phone: r.ship_phone, line1: r.ship_line1, line2: r.ship_line2, city: r.ship_city, region: r.ship_region, postalCode: r.ship_postal_code, country: r.ship_country },
+    // RunnerMKT delivers, so sellers don't see who the customer is or where they live.
     items: items.map(itemOut), timeline: events.map(eventOut),
-    carrier: r.carrier, trackingRef: r.tracking_ref, confirmedAt: r.confirmed_at, shippedAt: r.shipped_at, deliveredAt: r.delivered_at,
+    confirmedAt: r.confirmed_at, receivedAt: r.received_at, deliveredAt: r.delivered_at,
     commissionBps: r.commission_bps, commissionCents: r.commission_cents,
 });
 
@@ -50,9 +55,10 @@ const FULL = `SELECT so.*, o.number, o.currency, o.payment_method, o.note, o.con
       (SELECT COALESCE(sum(quantity),0)::int FROM order_items i WHERE i.seller_order_id = so.id) AS item_count
       FROM seller_orders so JOIN orders o ON o.id = so.order_id WHERE so.id = $1 AND so.seller_id = $2`;
 
-/** confirm, ship, deliver or cancel the seller's own part of an order. */
+/** confirm or cancel the seller's own part of an order (RunnerMKT handles everything after the drop-off). */
 const transition = wrap(async (req, res) => {
   const b = transitionBody.parse(req.body);
+  if (!["confirm", "cancel"].includes(b.action)) throw new HttpError(403, "RunnerMKT receives, packs and delivers the orders. You only need to confirm and drop the items off.");
   const id = uuid(req.params.id);
   const done = await applyAction({ sellerOrderId: id, scope: req.seller.id, action: b.action, who: "seller", actorId: req.user.id, body: b });
   const r = (await query(FULL, [id, req.seller.id])).rows[0];
@@ -63,7 +69,7 @@ const transition = wrap(async (req, res) => {
   const part = full.sellerOrders.find((x) => x.id === id);
   if (b.action === "cancel") notify.orderCancelled(full, part, "seller");
   else notify.orderStatusChanged(full, part, r.status);
-  res.json({ data: detail(r, items, events) });
+  res.json({ data: { ...detail(r, items, events), dropOff: await dropOff() } });
 });
 
 module.exports = { list, get, transition };

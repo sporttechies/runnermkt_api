@@ -9,19 +9,19 @@ const { cartBody, loadLines, summarise, orderOut, loadSellerOrders } = require("
 const { createOrder } = require("../orders/place");
 const actions = require("../orders/actions");
 
-const placeBody = cartBody.extend({ addressId: z.string().uuid("Choose a delivery address"), note: opt(500) });
+const placeBody = cartBody.extend({ deliveryPointId: z.string().uuid("Choose where we should deliver"), deliveryNote: opt(200), phone: opt(40), note: opt(500) });
 
 const place = wrap(async (req, res) => {
   const b = placeBody.parse(req.body);
   if (b.items.length === 0) throw new HttpError(400, "Your cart is empty");
   if (!req.user.emailVerified) throw new HttpError(403, "Please confirm your email address before placing an order. You can resend the email from your account page.", "email_unverified");
-  const addr = (await query(`SELECT * FROM customer_addresses WHERE id = $1 AND account_id = $2`, [b.addressId, req.user.id])).rows[0];
-  if (!addr) throw new HttpError(400, "That delivery address wasn't found. Please choose another.");
   const customer = (await query(`SELECT phone FROM customers WHERE account_id = $1`, [req.user.id])).rows[0];
+  const phone = (b.phone || customer?.phone || "").trim();
+  if (phone.length < 5) throw new HttpError(400, "Enter a phone number so the delivery team can reach you.");
   const full = await createOrder({
     customerId: req.user.id, items: b.items, note: b.note, couponCode: b.couponCode, paymentMethod: b.paymentMethod,
-    contact: { name: req.user.name, email: req.user.email, phone: customer?.phone || addr.phone },
-    address: { recipient: addr.recipient, phone: addr.phone, line1: addr.line1, line2: addr.line2, city: addr.city, region: addr.region, postalCode: addr.postal_code, country: addr.country },
+    contact: { name: req.user.name, email: req.user.email, phone },
+    deliveryPointId: b.deliveryPointId, deliveryNote: b.deliveryNote,
   });
   res.status(201).json({ data: full });
 });

@@ -19,7 +19,7 @@ const list = wrap(async (req, res) => {
   if (req.query.filter === "awaiting") {
     const rows = (await query(
       `SELECT o.id, o.number, o.currency, o.contact_name, o.payment_method, o.created_at, i.number AS invoice_number, i.due_at, i.customer_reference, i.reported_at,
-              (SELECT COALESCE(sum(total_cents),0)::bigint FROM seller_orders so WHERE so.order_id = o.id AND so.status <> 'cancelled') AS due
+              ((SELECT COALESCE(sum(total_cents),0)::bigint FROM seller_orders so WHERE so.order_id = o.id AND so.status <> 'cancelled') + o.shipping_cents) AS due
          FROM orders o LEFT JOIN invoices i ON i.order_id = o.id
         WHERE o.payment_method <> 'cod' AND o.payment_status = 'unpaid' AND EXISTS (SELECT 1 FROM seller_orders so WHERE so.order_id = o.id AND so.status <> 'cancelled')
         ORDER BY (i.reported_at IS NOT NULL) DESC, o.created_at DESC LIMIT ${limit} OFFSET ${offset}`)).rows;
@@ -49,12 +49,12 @@ const refund = wrap(async (req, res) => {
 
 /** Payment facts for one order (used by the admin order page). */
 async function orderPayments(order) {
-  const [rows, invoice, cancelled] = await Promise.all([
+  const [rows, invoice, parts] = await Promise.all([
     query(`SELECT p.*, $2::text AS number, $3::text AS currency, $4::text AS contact_name FROM payments p WHERE p.order_id = $1 ORDER BY p.created_at DESC`, [order.id, order.number, order.currency, order.contact_name]),
     core.loadInvoice(order),
-    query(`SELECT COALESCE(sum(total_cents),0)::bigint AS n FROM seller_orders WHERE order_id = $1 AND status = 'cancelled'`, [order.id]),
+    core.split({ query }, order.id),
   ]);
-  const refundDueCents = order.payment_status === "paid" ? Math.max(0, Number(cancelled.rows[0].n) - order.refunded_cents) : 0;
+  const refundDueCents = order.payment_status === "paid" ? Math.max(0, parts.cancelledCents - order.refunded_cents) : 0;
   return { payments: rows.rows.map(out), invoice, refundDueCents };
 }
 

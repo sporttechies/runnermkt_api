@@ -10,7 +10,7 @@ const paystack = require("../../shared/payments/paystack");
 const { withTx, restock, event } = require("../orders/fulfil");
 
 const METHODS = {
-  cod: { label: "Pay on delivery", description: "Pay the seller in cash or by mobile money when your order arrives." },
+  cod: { label: "Pay on delivery", description: "Pay in cash or M-Pesa to the RunnerMKT rider when your order arrives." },
   mpesa: { label: "M-Pesa", description: "We send a payment prompt to your phone. Enter your M-Pesa PIN to pay." },
   paystack: { label: "Card or mobile money (Paystack)", description: "Pay securely on Paystack with your card, M-Pesa or bank." },
   invoice: { label: "Invoice (bank, paybill or till)", description: "We issue an invoice with our payment details. Your order is processed once we receive the payment." },
@@ -29,7 +29,20 @@ async function assertMethod(method) {
 
 /** What is still to be paid: the parts of the order that were not cancelled. */
 async function amountDue(db, orderId) {
-  return Number((await db.query(`SELECT COALESCE(sum(total_cents),0)::bigint AS n FROM seller_orders WHERE order_id = $1 AND status <> 'cancelled'`, [orderId])).rows[0].n);
+  return (await split(db, orderId)).liveCents;
+}
+
+/**
+ * What the customer owes for the parts still alive and what belongs to cancelled parts.
+ * The delivery fee is for the whole parcel: it stays while any part is alive and is refundable once every part is cancelled.
+ */
+async function split(db, orderId) {
+  const r = (await db.query(
+    `SELECT COALESCE(sum(so.total_cents) FILTER (WHERE so.status <> 'cancelled'), 0)::bigint AS live, COALESCE(sum(so.total_cents) FILTER (WHERE so.status = 'cancelled'), 0)::bigint AS dead,
+            count(*) FILTER (WHERE so.status <> 'cancelled')::int AS n_live, o.shipping_cents
+       FROM orders o LEFT JOIN seller_orders so ON so.order_id = o.id WHERE o.id = $1 GROUP BY o.id`, [orderId])).rows[0];
+  if (!r) return { liveCents: 0, cancelledCents: 0 };
+  return { liveCents: Number(r.live) + (r.n_live > 0 ? r.shipping_cents : 0), cancelledCents: Number(r.dead) + (r.n_live === 0 ? r.shipping_cents : 0) };
 }
 
 async function createInvoice(db, orderId) {
@@ -164,7 +177,7 @@ async function claimInvoice(order, reference) {
 async function recordManualPayment(orderId, { reference, note, actorId }) {
   const order = (await query(`SELECT * FROM orders WHERE id = $1`, [orderId])).rows[0];
   if (!order) throw new HttpError(404, "Order not found");
-  if (order.payment_method === "cod") throw new HttpError(409, "This is a pay-on-delivery order. The seller collects the cash.");
+  if (order.payment_method === "cod") throw new HttpError(409, "This is a pay-on-delivery order. You pay when it arrives.");
   if (order.payment_status === "paid") throw new HttpError(409, "This order is already marked as paid.");
   const due = await amountDue({ query }, order.id);
   if (due <= 0) throw new HttpError(409, "Every part of this order was cancelled, so there is nothing to collect.");
@@ -180,7 +193,7 @@ async function recordRefund(orderId, { amountCents, reference, note, actorId }) 
     const o = (await db.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [orderId])).rows[0];
     if (!o) throw new HttpError(404, "Order not found");
     if (o.payment_status !== "paid") throw new HttpError(409, "This order hasn't been paid, so there is nothing to refund.");
-    const cancelled = Number((await db.query(`SELECT COALESCE(sum(total_cents),0)::bigint AS n FROM seller_orders WHERE order_id = $1 AND status = 'cancelled'`, [o.id])).rows[0].n);
+    const cancelled = (await split(db, o.id)).cancelledCents;
     const due = cancelled - o.refunded_cents;
     if (!(amountCents > 0) || amountCents > due) throw new HttpError(400, due > 0 ? `You can refund up to ${(due / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })} for the cancelled parts.` : "No refund is due: nothing was cancelled after payment.");
     await db.query(`INSERT INTO payments (order_id, kind, method, status, amount_cents, receipt, paid_at, created_by) VALUES ($1,'refund','manual','paid',$2,$3,now(),$4)`, [o.id, amountCents, [reference, note].filter(Boolean).join(" · ") || null, actorId]);
@@ -219,6 +232,6 @@ async function expireUnpaid() {
 }
 
 module.exports = {
-  METHODS, isPrepaid, availableMethods, assertMethod, amountDue, createInvoice, loadInvoice, paymentView,
+  METHODS, isPrepaid, availableMethods, assertMethod, amountDue, split, createInvoice, loadInvoice, paymentView,
   settleCharge, startMpesa, checkMpesa, mpesaCallback, startPaystack, verifyPaystack, paystackWebhook, claimInvoice, recordManualPayment, recordRefund, expireUnpaid,
 };

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { start, waitFor } = require("./helpers");
+const { start, waitFor, advance, pickupPoint } = require("./helpers");
 
 const PASS = "correct-horse-1";
 let t, boss, sam, cust;
@@ -21,13 +21,14 @@ async function variant(sellerId, name, price, stock) {
 const login = async (email, audience) => (await t.api("POST", "/api/auth/login", { email, password: PASS, audience })).body.token;
 const stockOf = async (id) => (await t.pool.query(`SELECT stock FROM product_variants WHERE id = $1`, [id])).rows[0].stock;
 const contact = { name: "Gus Guest", email: "Gus@Guest.test", phone: "0722000000" };
-const address = { line1: "9 Moi Ave", city: "Nairobi", country: "Kenya" };
+const dp = {}; // filled in once the database exists
 const { rateLimit } = require("../src/shared/middleware/rate-limit");
-const guestOrder = (items, extra = {}) => (rateLimit.resetAll(), t.api("POST", "/api/public/orders", { items, contact, address, ...extra }));
+const guestOrder = (items, extra = {}) => (rateLimit.resetAll(), t.api("POST", "/api/public/orders", { items, contact, ...dp, ...extra }));
 const act = (token, id, body) => t.api("POST", `/api/vendor/orders/${id}/transition`, body, token);
 
 test.before(async () => {
   t = await start();
+  dp.deliveryPointId = await pickupPoint(t);
   const raw = t.api;
   t.api = (m, p, ...r) => { if (/^\/api\/public\/(track|orders)/.test(p) && !/rate limited/.test(process.env.CASE || "")) rateLimit.resetAll(); return raw(m, p, ...r); };
   const { createAccount } = require("../src/shared/accounts");
@@ -45,7 +46,7 @@ test("guest ordering is rate limited", async () => {
   process.env.CASE = "rate limited";
   rateLimit.resetAll();
   let last;
-  for (let i = 0; i < 8; i++) last = await t.api("POST", "/api/public/orders", { items: [], contact, address });
+  for (let i = 0; i < 8; i++) last = await t.api("POST", "/api/public/orders", { items: [], contact, ...dp });
   assert.equal(last.status, 429);
   process.env.CASE = "";
   rateLimit.resetAll();
@@ -62,8 +63,8 @@ test("a guest can order without an account and gets an email with a tracking lin
   assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes("sam@x.test") && /New order/.test(m.subject))));
   ids.g1 = o;
   // bad input is refused
-  assert.equal((await t.api("POST", "/api/public/orders", { items: [], contact, address })).status, 400);
-  assert.equal((await t.api("POST", "/api/public/orders", { items: [{ variantId: ids.jacket.variantId, quantity: 1 }], contact: { ...contact, email: "nope" }, address })).status, 400);
+  assert.equal((await t.api("POST", "/api/public/orders", { items: [], contact, ...dp })).status, 400);
+  assert.equal((await t.api("POST", "/api/public/orders", { items: [{ variantId: ids.jacket.variantId, quantity: 1 }], contact: { ...contact, email: "nope" }, ...dp })).status, 400);
   assert.equal((await guestOrder([{ variantId: ids.jacket.variantId, quantity: 500 }])).status, 400);
 });
 
@@ -131,9 +132,9 @@ test("coupons: validation, discount split, once per email, credited to the selle
 
   // deliver: commission is on the full item price (10% of 50.00 = 5.00); the 5.00 coupon is credited back
   const part = o.sellerOrders[0];
-  for (const a of ["confirm", "ship", "deliver"]) assert.equal((await act(sam, part.id, { action: a })).status, 200);
+  assert.ok((await advance(t, sam, boss, part.id)).every((s) => s === 200));
   const rows = (await t.pool.query(`SELECT kind, amount_cents FROM ledger_entries WHERE seller_order_id = $1 ORDER BY id`, [part.id])).rows;
-  assert.deepEqual(rows.map((x) => [x.kind, x.amount_cents]), [["commission", -500], ["coupon", 500]]);
+  assert.deepEqual(rows.map((x) => [x.kind, x.amount_cents]), [["sale", 4500]]); // 50.00 less 10% commission; the coupon is RunnerMKT's cost
   ids.delivered = o;
 });
 
@@ -195,7 +196,7 @@ test("returns: request, approve, receive (restock), refund (commission goes back
 
   const list = (await t.api("GET", "/api/vendor/returns", null, sam)).body.data;
   assert.equal(list.length, 1); const rid = list[0].id;
-  const go = (b, tok = sam) => t.api("POST", `/api/vendor/returns/${rid}/transition`, b, tok);
+  const go = (b, tok = sam) => t.api("POST", `/api/${tok === boss ? "admin" : "vendor"}/returns/${rid}/transition`, b, tok);
   assert.equal((await go({ action: "refund" })).status, 409);            // wrong order of steps
   assert.equal((await t.api("POST", `/api/vendor/returns/${rid}/transition`, { action: "approve" }, cust)).status, 403);
   const before = await stockOf(ids.jacket.variantId);
@@ -203,9 +204,11 @@ test("returns: request, approve, receive (restock), refund (commission goes back
   assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes(email) && /return was approved/.test(m.subject))));
   assert.equal((await go({ action: "receive" })).status, 200);
   assert.equal(await stockOf(ids.jacket.variantId), before + 1);
-  assert.equal((await go({ action: "refund" })).status, 200);
+  const refused = await go({ action: "refund" }); // RunnerMKT holds the customer's money, so only the team refunds
+  assert.equal(refused.status, 403); assert.equal(refused.body.code, "admin_refund");
+  assert.equal((await go({ action: "refund" }, boss)).status, 200);
   const rows = (await t.pool.query(`SELECT kind, amount_cents FROM ledger_entries WHERE seller_order_id = $1 AND kind = 'return'`, [so])).rows;
-  assert.deepEqual(rows.map((x) => x.amount_cents), [500]); // 10% of 50.00
+  assert.deepEqual(rows.map((x) => x.amount_cents), [-4500]); // the seller gives back 50.00 less the 5.00 commission RunnerMKT keeps
   assert.equal((await t.api("GET", "/api/admin/returns", null, boss)).body.data[0].status, "refunded");
 });
 
@@ -214,7 +217,7 @@ test("returns: rejecting needs a reason, and the window can close", async () => 
   const email = "win@guest.test";
   const r = await guestOrder([{ variantId: ids.cap.variantId, quantity: 2 }], { contact: { ...contact, email } });
   const part = r.body.data.sellerOrders[0];
-  for (const a of ["confirm", "ship", "deliver"]) await act(sam, part.id, { action: a });
+  await advance(t, sam, boss, part.id);
   const oi = (await t.api("POST", "/api/public/track", { number: r.body.data.number, email })).body.data.sellerOrders[0].items[0].id;
   const made = await t.api("POST", "/api/public/track/returns", { number: r.body.data.number, email, sellerOrderId: part.id, reason: "changed_mind", items: [{ orderItemId: oi, quantity: 1 }] });
   const rid = made.body.data.sellerOrders[0].returns[0].id;

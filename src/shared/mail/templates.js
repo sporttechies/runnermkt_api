@@ -172,9 +172,10 @@ const bankLines = (bank) => [
 ].filter(Boolean);
 
 function orderConfirmation({ order, invoice }) {
-  const parts = order.sellerOrders.map((so) => `<p style="margin:18px 0 0"><strong>Sold by ${esc(so.seller.name)}</strong></p>${itemRows(so.items, order.currency)}<p style="margin:0;color:#64748b;font-size:13px">Delivery: ${so.shippingCents ? esc(money(so.shippingCents, order.currency)) : "Free"}</p>`).join("");
+  const parts = order.sellerOrders.map((so) => `<p style="margin:18px 0 0"><strong>Sold by ${esc(so.seller.name)}</strong></p>${itemRows(so.items, order.currency)}`).join("");
   const m = order.paymentMethod;
-  const how = m === "cod" ? "You'll pay <strong>on delivery</strong>."
+  const pickup = order.deliveryPoint?.type === "pickup";
+  const how = m === "cod" ? `You'll pay <strong>${pickup ? "when you collect it" : "on delivery"}</strong>.`
     : m === "invoice" ? `Your invoice <strong>${esc(invoice?.number || "")}</strong> is below. We'll process your order as soon as we receive your payment${invoice?.dueAt ? ` (please pay by ${esc(new Date(invoice.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }))})` : ""}.`
     : "Please complete your payment to get your order moving. Unpaid orders are cancelled after a while.";
   const bank = m === "invoice" && invoice ? detailsTable([...bankLines(invoice.bank), ["Pay exactly", money(order.totalCents, order.currency)], ["Use as reference", order.number], invoice.bank.instructions ? ["Note", invoice.bank.instructions] : null]) : "";
@@ -184,7 +185,7 @@ function orderConfirmation({ order, invoice }) {
       preheader: m === "cod" ? `We've sent your order to ${order.sellerOrders.length === 1 ? "the seller" : "the sellers"}.` : "One more step: payment.",
       heading: `Thanks for your order, ${order.contact.name.split(" ")[0]}`,
       bodyHtml: `<p>Your order <strong>${esc(order.number)}</strong> has been received. ${how}</p>${bank}${parts}
-        ${detailsTable([order.discountCents ? [`Coupon ${order.couponCode}`, `- ${money(order.discountCents, order.currency)}`] : null, [m === "cod" ? "Total to pay" : "Total", money(order.totalCents, order.currency)], ["Deliver to", addressText(order.shipTo)]])}`,
+        ${detailsTable([order.discountCents ? [`Coupon ${order.couponCode}`, `- ${money(order.discountCents, order.currency)}`] : null, ["Delivery", order.shippingCents ? money(order.shippingCents, order.currency) : "Free"], [m === "cod" ? "Total to pay" : "Total", money(order.totalCents, order.currency)], [pickup ? "Collect from" : "Deliver to", order.deliveryPoint?.name || addressText(order.shipTo)], order.shipTo.line2 ? ["Delivery note", order.shipTo.line2] : null])}`,
       cta: { label: m === "cod" ? "View my order" : m === "invoice" ? "View my invoice" : "Pay now", href: orderLink(order) },
     }),
     text: `Order ${order.number} received. Total: ${money(order.totalCents, order.currency)}. ${m === "invoice" && invoice ? `Invoice ${invoice.number}. ${bankLines(invoice.bank).map(([k, v]) => `${k}: ${v}`).join("; ")}. ` : ""}${orderLink(order)}`,
@@ -229,9 +230,9 @@ function sellerNewOrder({ order, sellerOrder: so }) {
   return {
     subject: `New order ${order.number}`,
     html: layout({
-      preheader: `${order.contact.name} ordered from ${so.seller.name}.`,
+      preheader: `A customer ordered from ${so.seller.name}.`,
       heading: "You have a new order",
-      bodyHtml: `${itemRows(so.items, order.currency)}${detailsTable([["Order", order.number], ["Your total", money(so.totalCents, order.currency)], ["Payment", "On delivery"], ["Customer", order.contact.name]])}<p>Open the seller app to see the delivery address and phone number.</p>`,
+      bodyHtml: `${itemRows(so.items, order.currency)}${detailsTable([["Order", order.number], ["Your items total", money(so.subtotalCents, order.currency)]])}<p>Please confirm the order in the seller app, then bring the items to RunnerMKT. We pack and deliver them to the customer.</p>`,
       cta: { label: "Open order", href: `${vendorUrl()}/orders/${so.id}` },
     }),
     text: `New order ${order.number} for ${money(so.totalCents, order.currency)}. ${vendorUrl()}/orders/${so.id}`,
@@ -266,11 +267,12 @@ function orderCancelled({ order, sellerOrder: so, by, forSeller }) {
 }
 
 function orderStatus({ order, sellerOrder: so, status }) {
-  const track = [so.carrier, so.trackingRef].filter(Boolean).join(" · ");
+  const pickup = order.deliveryPoint?.type === "pickup";
+  const where = order.deliveryPoint?.name ? ` (${order.deliveryPoint.name})` : "";
   const copy = {
-    confirmed: ["Your order was confirmed", `${so.seller.name} confirmed your order and is getting it ready.`],
-    shipped: ["Your order is on its way", `${so.seller.name} has sent your order.${track ? ` Delivery details: ${track}.` : ""}`],
-    delivered: ["Your order was delivered", `${so.seller.name} marked your order as delivered. Thank you for shopping with us!`],
+    confirmed: ["Your order was confirmed", `${so.seller.name} confirmed your order and will bring it to RunnerMKT for packing.`],
+    out_for_delivery: pickup ? ["Your order is ready for pickup", `Your order is packed and waiting for you${where}.`] : ["Your order is on its way", `RunnerMKT is delivering your order${where}.`],
+    delivered: pickup ? ["Thanks for collecting your order", "We hope you enjoy it. You can now rate your items."] : ["Your order was delivered", "Thank you for shopping with us! You can now rate your items."],
   }[status];
   if (!copy) return null;
   return {
@@ -278,7 +280,7 @@ function orderStatus({ order, sellerOrder: so, status }) {
     html: layout({
       preheader: copy[1],
       heading: copy[0],
-      bodyHtml: `<p>${esc(copy[1])}</p>${itemRows(so.items, order.currency)}${detailsTable([["Order", order.number], ["To pay on delivery", status === "delivered" ? "" : money(so.totalCents, order.currency)]])}`,
+      bodyHtml: `<p>${esc(copy[1])}</p>${itemRows(so.items, order.currency)}${detailsTable([["Order", order.number], status === "out_for_delivery" && order.paymentMethod === "cod" && order.paymentStatus !== "paid" ? ["Please pay", money(order.totalCents, order.currency)] : null])}`,
       cta: { label: "View my order", href: orderLink(order) },
     }),
     text: `${copy[0]} (${order.number}). ${copy[1]} ${orderLink(order)}`,

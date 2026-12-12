@@ -1,4 +1,4 @@
-// Who owes whom. Pay-on-delivery means sellers hold the cash and owe RunnerMKT its commission; the team records payments here.
+// Who owes whom. RunnerMKT collects every payment (cash on delivery included) and owes each seller their items less commission; the team records payouts here.
 const { z } = require("zod");
 const { query } = require("../../config/db");
 const { HttpError } = require("../../shared/http-error");
@@ -15,7 +15,7 @@ const overview = wrap(async (_req, res) => {
             COALESCE((SELECT sum(subtotal_cents) FROM seller_orders so WHERE so.seller_id = s.id AND so.status = 'delivered'), 0)::bigint AS sales,
             (SELECT count(*)::int FROM seller_orders so WHERE so.seller_id = s.id AND so.status = 'delivered') AS delivered
        FROM sellers s WHERE s.status IN ('approved', 'suspended') OR EXISTS (SELECT 1 FROM ledger_entries e WHERE e.seller_id = s.id)
-      ORDER BY balance ASC, lower(s.name)`);
+      ORDER BY balance DESC, lower(s.name)`);
   const data = rows.map((r) => ({ id: r.id, name: r.name, status: r.status, commissionPercent: r.commission_bps / 100, balanceCents: Number(r.balance), commissionCents: Number(r.commission), salesCents: Number(r.sales), deliveredOrders: r.delivered }));
   res.json({
     data,

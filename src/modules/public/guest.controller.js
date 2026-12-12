@@ -16,17 +16,15 @@ const guestBody = cartBody.extend({
     email: z.string().trim().toLowerCase().email("Enter a valid email").max(254),
     phone: text("a phone number", 5, 40),
   }),
-  address: z.object({
-    line1: text("the street address", 3, 200), line2: opt(200), city: text("the town or city", 2, 100), region: opt(100), postalCode: opt(20),
-    country: text("the country", 2, 80).default("Kenya"),
-  }),
+  deliveryPointId: z.string().uuid("Choose where we should deliver"),
+  deliveryNote: opt(200),
 });
 
 const place = wrap(async (req, res) => {
   const b = guestBody.parse(req.body);
   const full = await createOrder({
     customerId: null, items: b.items, note: b.note, couponCode: b.couponCode, paymentMethod: b.paymentMethod, contact: b.contact,
-    address: { recipient: b.contact.name, phone: b.contact.phone, ...b.address },
+    deliveryPointId: b.deliveryPointId, deliveryNote: b.deliveryNote,
   });
   res.status(201).json({ data: full });
 });
@@ -37,7 +35,7 @@ async function find(body) {
   const b = lookup.safeParse(body);
   const miss = new HttpError(404, "We couldn't find an order with that number and email. Please check both and try again.", "not_found");
   if (!b.success) throw miss;
-  const o = (await query(`SELECT * FROM orders WHERE upper(number) = upper($1) AND lower(contact_email) = $2`, [b.data.number, b.data.email])).rows[0];
+  const o = (await query(`SELECT * FROM orders WHERE number = upper($1) AND lower(contact_email) = $2`, [b.data.number, b.data.email])).rows[0];
   if (!o) throw miss;
   return o;
 }

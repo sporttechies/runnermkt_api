@@ -53,6 +53,8 @@ async function requestReturn(order, sellerOrderId, input) {
       if (qty + (usedBy.get(id) || 0) > item.quantity) throw new HttpError(409, `You can return at most ${item.quantity - (usedBy.get(id) || 0)} of ${item.product_name}.`, "return_qty");
       refund += item.unit_price_cents * qty;
     }
+    // The customer only paid the discounted price, so a coupon's share is not refunded in cash.
+    if (so.discount_cents > 0 && so.subtotal_cents > 0) refund = Math.round((refund * (so.subtotal_cents - so.discount_cents)) / so.subtotal_cents);
     const r = (await db.query(`INSERT INTO return_requests (seller_order_id, reason, details, refund_cents) VALUES ($1,$2,$3,$4) RETURNING *`, [so.id, b.reason, b.details ?? null, refund])).rows[0];
     for (const [id, qty] of merged) await db.query(`INSERT INTO return_items (return_id, order_item_id, quantity) VALUES ($1,$2,$3)`, [r.id, id, qty]);
     return { returnId: r.id, sellerId: so.seller_id, soId: so.id };
@@ -80,8 +82,8 @@ async function applyReturnAction({ returnId, sellerId, input, actorId }) {
         WHERE r.id = $1 ${sellerId ? "AND so.seller_id = $2" : ""} FOR UPDATE OF r`, sellerId ? [returnId, sellerId] : [returnId])).rows[0];
     if (!r) throw new HttpError(404, "Return not found");
     if (r.status !== rule.from) throw new HttpError(409, `This return ${WHY[r.status]}.`, "bad_transition");
-    const prepaid = r.payment_method !== "cod";
-    if (b.action === "refund" && prepaid && sellerId) throw new HttpError(403, "This order was paid to RunnerMKT, so RunnerMKT sends the refund to the customer. We'll do it now that you've received the items.", "admin_refund");
+    // RunnerMKT collected the money (cash on delivery included), so only RunnerMKT sends a refund.
+    if (b.action === "refund" && sellerId) throw new HttpError(403, "This order was paid to RunnerMKT, so RunnerMKT sends the refund to the customer. We'll do it now that you've received the items.", "admin_refund");
     await db.query(`UPDATE return_requests SET status = $2, response_note = COALESCE($3, response_note), updated_at = now() WHERE id = $1`, [r.id, rule.to, b.note ?? null]);
     if (b.action === "receive" && b.restock !== false) {
       const items = (await db.query(`SELECT i.variant_id, ri.quantity FROM return_items ri JOIN order_items i ON i.id = ri.order_item_id WHERE ri.return_id = $1 AND i.variant_id IS NOT NULL`, [r.id])).rows;
@@ -91,14 +93,13 @@ async function applyReturnAction({ returnId, sellerId, input, actorId }) {
       }
     }
     if (b.action === "refund") {
-      const back = r.commission_cents ? Math.round((r.refund_cents * r.commission_bps) / 10000) : 0;
-      if (!prepaid) {
-        // The seller refunds the customer, so the commission on those items goes back to the seller.
-        if (back > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'return',$3,$4,$5)`, [r.seller_id, r.seller_order_id, back, `Commission returned for a refund on order ${r.number}`, actorId ?? null]);
-      } else {
+      // The sale is reversed at full item prices: the seller gives back what RunnerMKT paid them (items less commission), whatever coupon the customer used.
+      const gross = Number((await db.query(`SELECT COALESCE(sum(i.unit_price_cents * ri.quantity),0)::bigint AS n FROM return_items ri JOIN order_items i ON i.id = ri.order_item_id WHERE ri.return_id = $1`, [r.id])).rows[0].n);
+      const back = r.commission_cents ? Math.round((gross * r.commission_bps) / 10000) : 0;
+      {
         // RunnerMKT refunds the customer and takes the seller's share of that money back.
-        await db.query(`INSERT INTO payments (order_id, kind, method, status, amount_cents, receipt, paid_at, created_by) VALUES ($1,'refund','manual','paid',$2,$3,now(),$4)`, [r.order_id, r.refund_cents, `Return refund (${r.number})`, actorId ?? null]);
-        const takeBack = r.refund_cents - back;
+        if (r.refund_cents > 0) await db.query(`INSERT INTO payments (order_id, kind, method, status, amount_cents, receipt, paid_at, created_by) VALUES ($1,'refund','manual','paid',$2,$3,now(),$4)`, [r.order_id, r.refund_cents, `Return refund (${r.number})`, actorId ?? null]);
+        const takeBack = gross - back;
         if (takeBack > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'return',$3,$4,$5)`, [r.seller_id, r.seller_order_id, -takeBack, `Refund to the customer for a return on order ${r.number}`, actorId ?? null]);
       }
     }

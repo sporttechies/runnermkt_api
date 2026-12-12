@@ -32,20 +32,22 @@ const event = (db, soId, status, role, note) =>
   db.query(`INSERT INTO order_events (seller_order_id, status, actor_role, note) VALUES ($1,$2,$3,$4)`, [soId, status, role, note ?? null]);
 
 const transitionBody = z.object({
-  action: z.enum(["confirm", "ship", "deliver", "cancel"]),
-  carrier: opt(60),
-  trackingRef: opt(80),
+  action: z.enum(["confirm", "receive", "pack", "dispatch", "deliver", "cancel"]),
   reason: opt(300),
 });
 
+// The seller confirms the order and drops the items off. RunnerMKT does the rest.
 // action -> statuses it can start from, and who may do it
 const RULES = {
   confirm: { from: ["pending"], to: "confirmed", roles: ["seller"] },
-  ship: { from: ["confirmed"], to: "shipped", roles: ["seller"] },
-  deliver: { from: ["shipped"], to: "delivered", roles: ["seller"] },
-  cancel: { from: { seller: ["pending", "confirmed"], admin: ["pending", "confirmed", "shipped"] }, to: "cancelled", roles: ["seller", "admin"] },
+  receive: { from: ["confirmed"], to: "received", roles: ["admin"] },
+  pack: { from: ["received"], to: "packed", roles: ["admin"] },
+  dispatch: { from: ["packed"], to: "out_for_delivery", roles: ["admin"] },
+  deliver: { from: ["out_for_delivery"], to: "delivered", roles: ["admin"] },
+  cancel: { from: { seller: ["pending", "confirmed"], admin: ["pending", "confirmed", "received", "packed", "out_for_delivery"] }, to: "cancelled", roles: ["seller", "admin"] },
 };
-const WHY = { pending: "is still waiting for the seller", confirmed: "is already confirmed", shipped: "is already on its way", delivered: "is already delivered", cancelled: "is already cancelled" };
+const WHY = { pending: "is still waiting for the seller", confirmed: "is waiting for the seller to drop the items off", received: "is already at RunnerMKT", packed: "is already packed", out_for_delivery: "is already out for delivery", delivered: "is already delivered", cancelled: "is already cancelled" };
+const TIME_COL = { received: "received_at", packed: "packed_at", out_for_delivery: "shipped_at", delivered: "delivered_at", confirmed: "confirmed_at" };
 
 /**
  * Applies one action to a seller order inside a transaction. `who` is "seller" or "admin".
@@ -63,32 +65,30 @@ async function applyAction({ sellerOrderId, scope, action, who, actorId, body })
     if (!from.includes(so.status)) throw new HttpError(409, `This order ${WHY[so.status] || "can't be changed now"}.`, "bad_transition");
 
     if (action === "confirm" && so.payment_method !== "cod" && so.payment_status !== "paid") throw new HttpError(409, "This order hasn't been paid yet. You can confirm it as soon as the payment arrives.", "awaiting_payment");
+    if (action === "receive" && so.payment_method !== "cod" && so.payment_status !== "paid") throw new HttpError(409, "This order hasn't been paid yet.", "awaiting_payment");
 
     if (action === "cancel") {
       if (!body.reason || body.reason.length < 3) throw new HttpError(400, "Please give a short reason. The customer will see it.");
       await restock(db, so.id, so.number, actorId);
       await db.query(`UPDATE seller_orders SET status = 'cancelled', cancelled_by = $2, cancel_reason = $3, cancelled_at = now(), updated_at = now() WHERE id = $1`, [so.id, who, body.reason]);
       await event(db, so.id, "cancelled", who, body.reason);
-    } else if (action === "confirm") {
-      await db.query(`UPDATE seller_orders SET status = 'confirmed', confirmed_at = now(), updated_at = now() WHERE id = $1`, [so.id]);
-      await event(db, so.id, "confirmed", who);
-    } else if (action === "ship") {
-      await db.query(`UPDATE seller_orders SET status = 'shipped', shipped_at = now(), carrier = $2, tracking_ref = $3, updated_at = now() WHERE id = $1`, [so.id, body.carrier ?? null, body.trackingRef ?? null]);
-      await event(db, so.id, "shipped", who, [body.carrier, body.trackingRef].filter(Boolean).join(" · ") || null);
-    } else {
-      // Delivered: the seller collected the cash, so the commission on the items becomes owed to RunnerMKT.
+    } else if (action === "deliver") {
+      // RunnerMKT has the customer's money (cash on delivery included), so it owes the seller the items less commission.
+      // A coupon is paid for by RunnerMKT; the delivery fee is RunnerMKT's.
       const commission = Math.round((so.subtotal_cents * so.commission_bps) / 10000);
       await db.query(`UPDATE seller_orders SET status = 'delivered', delivered_at = now(), commission_cents = $2, updated_at = now() WHERE id = $1`, [so.id, commission]);
-      if (so.payment_method === "cod") {
-        if (commission > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'commission',$3,$4,$5)`, [so.seller_id, so.id, -commission, `Commission on order ${so.number}`, actorId]);
-        // A coupon is paid for by RunnerMKT: the seller collected less cash, so that amount is credited to their account.
-        if (so.discount_cents > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'coupon',$3,$4,$5)`, [so.seller_id, so.id, so.discount_cents, `Coupon ${so.coupon_code} on order ${so.number}, paid by RunnerMKT`, actorId]);
-      } else {
-        // Paid to RunnerMKT up front, so RunnerMKT owes the seller the items and delivery fee, less commission (coupons were already covered by RunnerMKT).
-        const owed = so.subtotal_cents + so.shipping_cents - commission;
-        if (owed > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'sale',$3,$4,$5)`, [so.seller_id, so.id, owed, `Order ${so.number} paid online, less ${commission ? "commission" : "no commission"}`, actorId]);
-      }
+      const owed = so.subtotal_cents - commission;
+      if (owed > 0) await db.query(`INSERT INTO ledger_entries (seller_id, seller_order_id, kind, amount_cents, note, created_by) VALUES ($1,$2,'sale',$3,$4,$5)`, [so.seller_id, so.id, owed, `Order ${so.number} delivered, less ${commission ? "commission" : "no commission"}`, actorId]);
       await event(db, so.id, "delivered", who);
+      if (so.payment_method === "cod") {
+        // The cash was collected at the door: once every live part is delivered the order counts as paid.
+        const open = (await db.query(`SELECT 1 FROM seller_orders WHERE order_id = $1 AND status NOT IN ('delivered','cancelled') LIMIT 1`, [so.order_id])).rowCount;
+        if (!open) await db.query(`UPDATE orders SET payment_status = 'paid', paid_at = COALESCE(paid_at, now()) WHERE id = $1`, [so.order_id]);
+      }
+    } else {
+      const to = rule.to;
+      await db.query(`UPDATE seller_orders SET status = $2, ${TIME_COL[to]} = now(), updated_at = now() WHERE id = $1`, [so.id, to]);
+      await event(db, so.id, to, who);
     }
     return { orderId: so.order_id, sellerOrderId: so.id, number: so.number };
   });

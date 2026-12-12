@@ -61,4 +61,18 @@ const tokenFrom = (outbox, to) => {
   return m ? decodeURIComponent(m[1]) : null;
 };
 
-module.exports = { start, waitFor, tokenFrom };
+/** Confirm as the seller, then let RunnerMKT receive, pack, dispatch and deliver. Returns every status code. */
+async function advance(t, sellerToken, adminToken, soId, actions = ["confirm", "receive", "pack", "dispatch", "deliver"]) {
+  const orderId = (await t.pool.query(`SELECT order_id FROM seller_orders WHERE id = $1`, [soId])).rows[0].order_id;
+  const out = [];
+  for (const a of actions) {
+    const r = a === "confirm" ? await t.api("POST", `/api/vendor/orders/${soId}/transition`, { action: a }, sellerToken) : await t.api("POST", `/api/admin/orders/${orderId}/seller-orders/${soId}/step`, { action: a }, adminToken);
+    out.push(r.status);
+  }
+  return out;
+}
+/** The free pickup station (fee 0), so test totals stay equal to the item prices. */
+const pickupPoint = async (t) => (await t.pool.query(`SELECT id FROM delivery_points WHERE type = 'pickup'`)).rows[0].id;
+const campPoint = async (t) => (await t.pool.query(`SELECT id FROM delivery_points WHERE name = 'Kerio View'`)).rows[0].id;
+
+module.exports = { advance, pickupPoint, campPoint, start, waitFor, tokenFrom };

@@ -20,10 +20,6 @@ const DEFS = {
     schema: z.object({ customers: z.boolean(), vendors: z.boolean() }),
   },
   // Delivery fee charged once per seller in an order; free once that seller's items reach "freeOverCents" (null = never free).
-  checkout: {
-    default: { shippingCents: 0, freeOverCents: null },
-    schema: z.object({ shippingCents: z.number().int().min(0).max(10000000), freeOverCents: z.number().int().min(0).max(1000000000).nullable() }),
-  },
   // How many days after delivery a customer can ask to return items.
   returns: {
     default: { windowDays: 7 },

@@ -8,6 +8,12 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   max: Number(process.env.DB_POOL_MAX || 10),
   ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+  // A stuck query or a stuck connection must fail quickly instead of hanging every request behind it.
+  connectionTimeoutMillis: 10 * 1000,
+  idleTimeoutMillis: 30 * 1000,
+  statement_timeout: Number(process.env.DB_STATEMENT_TIMEOUT_MS || 30 * 1000),
+  idle_in_transaction_session_timeout: 30 * 1000,
+  application_name: "runnermkt-api",
 });
 pool.on("error", (error) => console.error("[db] unexpected idle client error", error));
 

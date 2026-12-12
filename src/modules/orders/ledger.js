@@ -7,7 +7,7 @@ async function sellerSummary(sellerId) {
   const [sales, open, bal] = await Promise.all([
     query(`SELECT count(*)::int AS n, COALESCE(sum(subtotal_cents),0)::bigint AS sales, COALESCE(sum(commission_cents),0)::bigint AS commission
              FROM seller_orders WHERE seller_id = $1 AND status = 'delivered'`, [sellerId]),
-    query(`SELECT count(*)::int AS n, COALESCE(sum(subtotal_cents),0)::bigint AS value FROM seller_orders WHERE seller_id = $1 AND status IN ('pending','confirmed','shipped')`, [sellerId]),
+    query(`SELECT count(*)::int AS n, COALESCE(sum(subtotal_cents),0)::bigint AS value FROM seller_orders WHERE seller_id = $1 AND status IN ('pending','confirmed','received','packed','out_for_delivery')`, [sellerId]),
     query(`SELECT COALESCE(sum(amount_cents),0)::bigint AS balance FROM ledger_entries WHERE seller_id = $1`, [sellerId]),
   ]);
   const s = sales.rows[0];

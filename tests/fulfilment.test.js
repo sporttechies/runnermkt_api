@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { start, waitFor } = require("./helpers");
+const { start, waitFor, advance, campPoint } = require("./helpers");
 
 const PASS = "correct-horse-1";
 let t, boss, cust, sam, ann;
@@ -19,9 +19,9 @@ async function variant(sellerId, name, price, stock) {
 }
 const stockOf = async (id) => (await t.pool.query(`SELECT stock FROM product_variants WHERE id = $1`, [id])).rows[0].stock;
 const login = async (email, audience) => (await t.api("POST", "/api/auth/login", { email, password: PASS, audience })).body.token;
-let address;
+let point;
 async function order(items) {
-  const r = await t.api("POST", "/api/customer/orders", { addressId: address, items }, cust);
+  const r = await t.api("POST", "/api/customer/orders", { deliveryPointId: point, items }, cust);
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r.body.data;
 }
@@ -37,42 +37,55 @@ test.before(async () => {
   ids.jacket = await variant(ids.sam.id, "Trail Jacket", 4500, 10);
   ids.shoe = await variant(ids.ann.id, "Road Shoe", 9000, 10);
   boss = await login("boss@x.test", "staff"); cust = await login("cora@x.test", "customer"); sam = await login("sam@x.test", "vendor"); ann = await login("ann@x.test", "vendor");
-  address = (await t.api("POST", "/api/customer/addresses", { recipient: "Cora C", phone: "0711000000", line1: "5 Ngong Rd", city: "Nairobi", country: "Kenya" }, cust)).body.data.id;
+  point = await campPoint(t);
 });
 test.after(() => t.stop());
 
-test("a seller walks an order through confirm, ship and deliver, and the customer is told each time", async () => {
+test("the seller confirms; RunnerMKT receives, packs, dispatches and delivers; the customer is told", async () => {
   const o = await order([{ variantId: ids.jacket, quantity: 2 }]); // 90.00 for Sam
+  assert.equal(o.shippingCents, 10000); assert.equal(o.totalCents, 9000 + 10000); assert.equal(o.deliveryPoint.name, "Kerio View");
+  assert.equal(o.sellerOrders[0].shippingCents, 0); // the delivery fee is RunnerMKT's, not the seller's
   const part = o.sellerOrders[0];
   ids.first = { o, part };
-  // wrong order of steps and wrong seller are refused
-  assert.equal((await act(sam, part.id, { action: "ship" })).status, 409);
-  assert.equal((await act(sam, part.id, { action: "deliver" })).status, 409);
+  const step = (action, token = boss) => t.api("POST", `/api/admin/orders/${o.id}/seller-orders/${part.id}/step`, { action }, token);
+  // wrong order of steps, wrong seller and the wrong people are refused
+  assert.equal((await step("receive")).status, 409); // the seller has not confirmed yet
+  assert.equal((await act(sam, part.id, { action: "receive" })).status, 403); // sellers don't receive, pack or deliver
+  assert.equal((await act(sam, part.id, { action: "deliver" })).status, 403);
+  assert.equal((await act(sam, part.id, { action: "ship" })).status, 400);
   assert.equal((await act(ann, part.id, { action: "confirm" })).status, 404);
   assert.equal((await t.api("POST", `/api/vendor/orders/${part.id}/transition`, { action: "confirm" }, cust)).status, 403);
   assert.equal((await act(sam, part.id, { action: "explode" })).status, 400);
+  assert.equal((await step("receive", sam)).status, 403);
 
   const c = await act(sam, part.id, { action: "confirm" });
   assert.equal(c.status, 200); assert.equal(c.body.data.status, "confirmed");
+  assert.equal(c.body.data.customer, undefined); assert.equal(c.body.data.shipTo, undefined); // sellers never see the customer's details
+  assert.equal(c.body.data.dropOff.name, "SportTechies Innovations Pickup Station");
   assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes("cora@x.test") && /was confirmed/.test(m.subject))));
-  const s = await act(sam, part.id, { action: "ship", carrier: "G4S Courier", trackingRef: "TRK-99" });
-  assert.equal(s.body.data.status, "shipped"); assert.equal(s.body.data.trackingRef, "TRK-99");
-  assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes("cora@x.test") && /on its way/.test(m.subject) && /TRK-99/.test(m.text + m.html))));
+  assert.equal((await step("pack")).status, 409); // must be received first
+  assert.equal((await step("receive")).body.data.sellerOrders[0].status, "received");
+  assert.equal((await step("pack")).body.data.sellerOrders[0].status, "packed");
+  assert.equal((await step("deliver")).status, 409); // must go out first
+  const out = await step("dispatch");
+  assert.equal(out.body.data.sellerOrders[0].status, "out_for_delivery");
+  assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes("cora@x.test") && /on its way/.test(m.subject) && /Kerio View/.test(m.text + m.html))));
 
-  // the customer sees tracking and the timeline but never the commission
+  // the customer sees the timeline but never the commission
   const mine = (await t.api("GET", `/api/customer/orders/${o.number}`, null, cust)).body.data.sellerOrders[0];
-  assert.equal(mine.carrier, "G4S Courier"); assert.deepEqual(mine.timeline.map((e) => e.status), ["pending", "confirmed", "shipped"]);
+  assert.deepEqual(mine.timeline.map((e) => e.status), ["pending", "confirmed", "received", "packed", "out_for_delivery"]);
   assert.equal(mine.commissionCents, undefined); assert.equal(mine.commissionBps, undefined);
 
   // a rate change after checkout does not change this order's commission (12% of 90.00 = 10.80)
   await t.pool.query(`UPDATE sellers SET commission_bps = 5000 WHERE id = $1`, [ids.sam.id]);
-  const d = await act(sam, part.id, { action: "deliver" });
-  assert.equal(d.body.data.status, "delivered"); assert.equal(d.body.data.commissionCents, 1080);
+  const d = await step("deliver");
+  assert.equal(d.body.data.sellerOrders[0].status, "delivered"); assert.equal(d.body.data.sellerOrders[0].commissionCents, 1080);
+  assert.equal(d.body.data.paymentStatus, "paid"); // the cash was collected at the door
   assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes("cora@x.test") && /was delivered/.test(m.subject))));
-  assert.equal((await act(sam, part.id, { action: "deliver" })).status, 409); // cannot be charged twice
+  assert.equal((await step("deliver")).status, 409); // cannot be paid twice
   assert.equal((await act(sam, part.id, { action: "cancel", reason: "oops" })).status, 409);
   const ledger = (await t.pool.query(`SELECT kind, amount_cents FROM ledger_entries WHERE seller_id = $1`, [ids.sam.id])).rows;
-  assert.deepEqual(ledger, [{ kind: "commission", amount_cents: -1080 }]);
+  assert.deepEqual(ledger, [{ kind: "sale", amount_cents: 7920 }]); // 90.00 less 10.80; the delivery fee stays with RunnerMKT
   await t.pool.query(`UPDATE sellers SET commission_bps = 1200 WHERE id = $1`, [ids.sam.id]);
 });
 
@@ -93,12 +106,12 @@ test("cancelling needs a reason, puts stock back and emails the customer", async
 test("a suspended seller cannot move orders; the team can cancel up to delivery", async () => {
   const o = await order([{ variantId: ids.shoe, quantity: 1 }]);
   const part = o.sellerOrders[0];
-  await act(ann, part.id, { action: "confirm" }); await act(ann, part.id, { action: "ship" });
   await t.pool.query(`UPDATE sellers SET status = 'suspended' WHERE id = $1`, [ids.ann.id]);
-  assert.equal((await act(ann, part.id, { action: "deliver" })).status, 403);
+  assert.equal((await act(ann, part.id, { action: "confirm" })).status, 403);
   await t.pool.query(`UPDATE sellers SET status = 'approved' WHERE id = $1`, [ids.ann.id]);
+  await advance(t, ann, boss, part.id, ["confirm", "receive", "pack", "dispatch"]);
   const stock = await stockOf(ids.shoe);
-  assert.equal((await act(ann, part.id, { action: "cancel", reason: "Lost it" })).status, 409); // sellers can't cancel once shipped
+  assert.equal((await act(ann, part.id, { action: "cancel", reason: "Lost it" })).status, 409); // sellers can't cancel once it's with RunnerMKT
   assert.equal((await t.api("POST", `/api/admin/orders/${o.id}/seller-orders/${part.id}/cancel`, { reason: "" }, boss)).status, 400);
   const wrong = await t.api("POST", `/api/admin/orders/${ids.first.o.id}/seller-orders/${part.id}/cancel`, { reason: "Seller unreachable" }, boss);
   assert.equal(wrong.status, 404);
@@ -114,18 +127,18 @@ test("sellers see earnings and what they owe; the team records payments and adju
   // a second delivered order, 90.00 + 45.00 items => 12% = 16.20 more
   const o = await order([{ variantId: ids.jacket, quantity: 3 }]);
   const p = o.sellerOrders[0];
-  for (const action of ["confirm", "ship", "deliver"]) await act(sam, p.id, { action });
+  await advance(t, sam, boss, p.id);
   const e = (await t.api("GET", "/api/vendor/earnings", null, sam)).body;
   assert.equal(e.summary.deliveredOrders, 2); assert.equal(e.summary.salesCents, 9000 + 13500);
-  assert.equal(e.summary.commissionCents, 1080 + 1620); assert.equal(e.summary.balanceCents, -2700);
+  assert.equal(e.summary.commissionCents, 1080 + 1620); assert.equal(e.summary.balanceCents, 7920 + 11880); // RunnerMKT owes Sam
   assert.equal(e.summary.netCents, 22500 - 2700); assert.equal(e.commissionPercent, 12);
   assert.equal(e.entries.length, 2); assert.match(e.entries[0].orderNumber, /^RM-/);
   assert.equal((await t.api("GET", "/api/vendor/earnings", null, ann)).body.summary.balanceCents, 0);
 
   const fin = (await t.api("GET", "/api/admin/finance", null, boss)).body;
   const row = fin.data.find((r) => r.name === "Sam Sports");
-  assert.equal(row.balanceCents, -2700); assert.equal(fin.totals.owedToUsCents, 2700); assert.equal(fin.totals.commissionCents, 2700);
-  assert.equal(fin.data[0].name, "Sam Sports"); // most owed first
+  assert.equal(row.balanceCents, 19800); assert.equal(fin.totals.weOweCents, 19800); assert.equal(fin.totals.commissionCents, 2700);
+  assert.equal(fin.data[0].name, "Sam Sports"); // the seller we owe most comes first
 
   const post = (body, token = boss) => t.api("POST", `/api/admin/finance/${ids.sam.id}/entries`, body, token);
   assert.equal((await post({ kind: "payment_in", amountCents: -5 })).status, 400);
@@ -137,11 +150,11 @@ test("sellers see earnings and what they owe; the team records payments and adju
   assert.equal((await post({ kind: "payment_in", amountCents: 1, note: null, reference: null })).status, 201); // blank boxes arrive as null
   assert.equal((await post({ kind: "payment_out", amountCents: 1 })).status, 201);
   const paid = await post({ kind: "payment_in", amountCents: 2000, reference: "MPESA-QWE123", note: "Part payment" });
-  assert.equal(paid.status, 201); assert.equal(paid.body.summary.balanceCents, -700);
+  assert.equal(paid.status, 201); assert.equal(paid.body.summary.balanceCents, 21800);
   assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes("sam@x.test") && /recorded your payment/.test(m.subject) && /still|now owe/i.test(m.text))));
   const out = await post({ kind: "payment_out", amountCents: 1000 });
-  assert.equal(out.body.summary.balanceCents, -1700); // us paying them out increases what they owe
-  const adj = await post({ kind: "adjustment", amountCents: 1700, note: "Waived by the owner" });
+  assert.equal(out.body.summary.balanceCents, 20800); // paying a seller out reduces what we owe them
+  const adj = await post({ kind: "adjustment", amountCents: -20800, note: "Settled in cash" });
   assert.equal(adj.body.summary.balanceCents, 0);
   const detail = (await t.api("GET", `/api/admin/finance/${ids.sam.id}`, null, boss)).body;
   assert.equal(detail.entries.length, 7); assert.equal(detail.summary.balanceCents, 0); assert.equal(detail.seller.commissionPercent, 12);

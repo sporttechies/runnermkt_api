@@ -10,7 +10,7 @@ let daraja, pays;
 process.env.MPESA_CONSUMER_KEY = "k"; process.env.MPESA_CONSUMER_SECRET = "s"; process.env.MPESA_SHORTCODE = "174379"; process.env.MPESA_PASSKEY = "pk";
 process.env.MPESA_CALLBACK_BASE_URL = "https://api.example.test"; process.env.MPESA_CALLBACK_SECRET = "cbsecret123"; process.env.PAYSTACK_SECRET_KEY = "sk_test_x";
 
-const { start, waitFor } = require("./helpers");
+const { start, waitFor, advance, pickupPoint } = require("./helpers");
 const { rateLimit } = require("../src/shared/middleware/rate-limit");
 const PASS = "correct-horse-1";
 let t, boss, sam;
@@ -30,10 +30,10 @@ const login = async (email, audience) => (await t.api("POST", "/api/auth/login",
 const stockOf = async (id) => (await t.pool.query(`SELECT stock FROM product_variants WHERE id = $1`, [id])).rows[0].stock;
 let n = 0;
 const contact = () => ({ name: "Gus Guest", email: `gus${++n}@guest.test`, phone: "0722000000" });
-const address = { line1: "9 Moi Ave", city: "Nairobi", country: "Kenya" };
+const dp = {};
 const order = async (method, qty = 1, c = contact()) => {
   rateLimit.resetAll();
-  const r = await t.api("POST", "/api/public/orders", { items: [{ variantId: ids.jacket, quantity: qty }], contact: c, address, paymentMethod: method });
+  const r = await t.api("POST", "/api/public/orders", { items: [{ variantId: ids.jacket, quantity: qty }], contact: c, ...dp, paymentMethod: method });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return { o: r.body.data, email: c.email };
 };
@@ -56,6 +56,7 @@ test.before(async () => {
   process.env.MPESA_BASE_URL = `http://127.0.0.1:${daraja.address().port}`;
   process.env.PAYSTACK_BASE_URL = `http://127.0.0.1:${pays.address().port}`;
   t = await start();
+  dp.deliveryPointId = await pickupPoint(t);
   const { createAccount } = require("../src/shared/accounts");
   await createAccount({ email: "boss@x.test", name: "Big Boss", password: PASS, type: "owner", verified: true });
   ids.sam = await seller("Sam Sports", "sam@x.test");
@@ -68,7 +69,7 @@ test("only switched-on, configured ways to pay are offered and accepted", async 
   let m = await t.api("GET", "/api/public/payment-methods");
   assert.deepEqual(m.body.data.map((x) => x.id), ["cod"]);
   rateLimit.resetAll();
-  const refused = await t.api("POST", "/api/public/orders", { items: [{ variantId: ids.jacket, quantity: 1 }], contact: contact(), address, paymentMethod: "invoice" });
+  const refused = await t.api("POST", "/api/public/orders", { items: [{ variantId: ids.jacket, quantity: 1 }], contact: contact(), ...dp, paymentMethod: "invoice" });
   assert.equal(refused.status, 400); assert.equal(refused.body.code, "method_unavailable");
   const bad = await t.api("PUT", "/api/admin/settings/payments", { methods: { cod: false, mpesa: false, paystack: false, invoice: false }, invoiceDueDays: 3, bank: {} }, boss);
   assert.equal(bad.status, 400); // at least one method must stay on
@@ -106,7 +107,7 @@ test("invoice: issued with the bank details, seller can't confirm until the team
   assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes(email) && /Payment received/.test(m.subject))));
   assert.ok(await waitFor(() => t.outbox.some((m) => m.to.includes("sam@x.test") && /is paid/.test(m.subject))));
 
-  for (const a of ["confirm", "ship", "deliver"]) assert.equal((await act(so, a)).status, 200, a);
+  assert.ok((await advance(t, sam, boss, so)).every((x) => x === 200));
   assert.deepEqual(await ledger(so), [["sale", 9000]]); // 100.00 less 10% commission, nothing owed back by the seller
   ids.paidInvoice = { o, email };
 });
@@ -223,11 +224,12 @@ test("returns on a paid-online order: the seller can't refund, the team does, an
   assert.deepEqual(refunds.map((r) => r.amount_cents), [5000]);
 });
 
-test("cash on delivery still works the old way", async () => {
+test("cash on delivery: RunnerMKT collects it and owes the seller their share", async () => {
   const { o, email } = await order("cod");
   assert.equal(o.paymentMethod, "cod");
   const so = o.sellerOrders[0].id;
-  for (const a of ["confirm", "ship", "deliver"]) assert.equal((await act(so, a)).status, 200);
-  assert.deepEqual(await ledger(so), [["commission", -500]]);
+  assert.ok((await advance(t, sam, boss, so)).every((x) => x === 200));
+  assert.deepEqual(await ledger(so), [["sale", 4500]]); // RunnerMKT collected the cash, so it owes the seller 50.00 less 10%
+  assert.equal((await track(o, email)).paymentStatus, "paid"); // cash received at the door
   assert.equal((await t.api("POST", "/api/public/track/pay/mpesa", { number: o.number, email, phone: "0712345678" })).status, 409);
 });

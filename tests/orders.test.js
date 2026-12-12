@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { start, waitFor } = require("./helpers");
+const { start, waitFor, campPoint, pickupPoint } = require("./helpers");
 
 const PASS = "correct-horse-1";
 let t, boss, cust, other, unverified, sam, ann;
@@ -29,7 +29,7 @@ async function customer(email, verified = true) {
   await t.pool.query(`INSERT INTO customers (account_id, phone) VALUES ($1,'0711000000')`, [a.id]);
   return a;
 }
-const addr = async (token) => (await t.api("POST", "/api/customer/addresses", { recipient: "Cora C", phone: "0711000000", line1: "5 Ngong Rd", city: "Nairobi", country: "Kenya" }, token)).body.data.id;
+const addr = async () => campPoint(t); // every order needs a delivery point
 
 test.before(async () => {
   t = await start();
@@ -47,8 +47,7 @@ test.before(async () => {
 });
 test.after(() => t.stop());
 
-test("cart pricing uses live prices, caps by stock and charges delivery once per seller", async () => {
-  await t.api("PUT", "/api/admin/settings/checkout", { shippingCents: 300, freeOverCents: 10000 }, boss);
+test("cart pricing uses live prices, caps by stock and charges one delivery fee per order", async () => {
   const r = (await t.api("POST", "/api/public/cart", { items: [{ variantId: ids.jacket, quantity: 2 }, { variantId: ids.jacket, quantity: 1 }, { variantId: ids.shoe, quantity: 9 }, { variantId: ids.draft, quantity: 1 }, { variantId: "11111111-1111-4111-8111-111111111111", quantity: 1 }] })).body;
   assert.equal(r.lines.length, 4); // the two jacket lines merge
   assert.equal(r.lines.find((l) => l.variantId === ids.jacket).quantity, 3);
@@ -56,26 +55,32 @@ test("cart pricing uses live prices, caps by stock and charges delivery once per
   assert.equal(r.lines.filter((l) => l.gone).length, 2); // draft product + unknown id
   assert.equal(r.lines.find((l) => l.variantId === ids.jacket).seller.email, undefined);
   const sam = r.groups.find((g) => g.seller.name === "Sam Sports"), ann = r.groups.find((g) => g.seller.name === "Ann Athletics");
-  assert.equal(sam.subtotalCents, 13500); assert.equal(sam.shippingCents, 0); // free over 100.00
+  assert.equal(sam.subtotalCents, 13500); assert.equal(sam.shippingCents, 0); // the fee belongs to the order, not to a seller
   assert.equal(ann.subtotalCents, 27000); assert.equal(ann.shippingCents, 0);
-  const small = (await t.api("POST", "/api/public/cart", { items: [{ variantId: ids.mat, quantity: 1 }, { variantId: ids.shoe2, quantity: 1 }] })).body;
-  assert.equal(small.shippingCents, 600); assert.equal(small.totalCents, 1500 + 9000 + 600);
+  assert.equal(r.shippingCents, 0); assert.equal(r.deliveryPoint, null); // nothing chosen yet
+  const items2 = [{ variantId: ids.mat, quantity: 1 }, { variantId: ids.shoe2, quantity: 1 }];
+  const camp = (await t.api("POST", "/api/public/cart", { items: items2, deliveryPointId: await campPoint(t) })).body;
+  assert.equal(camp.shippingCents, 10000); assert.equal(camp.totalCents, 1500 + 9000 + 10000); // two sellers, one parcel, one fee
+  const pick = (await t.api("POST", "/api/public/cart", { items: items2, deliveryPointId: await pickupPoint(t) })).body;
+  assert.equal(pick.shippingCents, 0); assert.equal(pick.deliveryPoint.type, "pickup");
+  const points = (await t.api("GET", "/api/public/delivery-points")).body.data;
+  assert.equal(points.length, 9); assert.equal(points.filter((p) => p.feeCents === 10000).length, 8); assert.equal(points.find((p) => p.type === "pickup").feeCents, 0);
   assert.equal((await t.api("POST", "/api/public/cart", { items: [{ variantId: "nope", quantity: 1 }] })).status, 400);
 });
 
 test("placing an order splits it per seller, takes stock and sends emails", async () => {
   const address = await addr(cust);
-  const r = await t.api("POST", "/api/customer/orders", { addressId: address, note: "Call first", items: [{ variantId: ids.jacket, quantity: 2 }, { variantId: ids.mat, quantity: 1 }, { variantId: ids.shoe, quantity: 1 }] }, cust);
+  const r = await t.api("POST", "/api/customer/orders", { deliveryPointId: address, deliveryNote: "Ask for Anna", note: "Call first", items: [{ variantId: ids.jacket, quantity: 2 }, { variantId: ids.mat, quantity: 1 }, { variantId: ids.shoe, quantity: 1 }] }, cust);
   assert.equal(r.status, 201, JSON.stringify(r.body));
   const o = r.body.data;
   assert.match(o.number, /^RM-\d+$/);
   assert.equal(o.sellerOrders.length, 2);
-  assert.equal(o.subtotalCents, 9000 + 1500 + 9000); assert.equal(o.shippingCents, 300); // Sam's 105.00 ships free, Ann's 90.00 pays 3.00
+  assert.equal(o.subtotalCents, 9000 + 1500 + 9000); assert.equal(o.shippingCents, 10000); // one parcel, one delivery fee
   assert.equal(o.totalCents, o.subtotalCents + o.shippingCents);
   const samPart = o.sellerOrders.find((s) => s.seller.name === "Sam Sports");
   assert.equal(samPart.status, "pending"); assert.equal(samPart.items.length, 2);
   assert.equal(samPart.items.find((i) => i.name === "Trail Jacket").lineTotalCents, 9000);
-  assert.equal(o.shipTo.line1, "5 Ngong Rd"); assert.equal(o.note, "Call first");
+  assert.equal(o.shipTo.line1, "Kerio View"); assert.equal(o.shipTo.line2, "Ask for Anna"); assert.equal(o.deliveryPoint.name, "Kerio View"); assert.equal(o.note, "Call first");
   assert.equal(await stockOf(ids.jacket), 3); assert.equal(await stockOf(ids.mat), 0); // untracked item never changes
   assert.equal(await stockOf(ids.shoe), 2);
   const mv = (await t.pool.query(`SELECT delta, reason, note FROM stock_movements WHERE variant_id = $1 ORDER BY id DESC LIMIT 1`, [ids.jacket])).rows[0];
@@ -94,13 +99,18 @@ test("placing an order splits it per seller, takes stock and sends emails", asyn
 
 test("checkout refuses bad carts without touching stock", async () => {
   const address = await addr(cust);
-  const place = (items, token = cust, a = address) => t.api("POST", "/api/customer/orders", { addressId: a, items }, token);
+  const place = (items, token = cust, a = address) => t.api("POST", "/api/customer/orders", { deliveryPointId: a, items }, token);
   assert.equal((await place([])).status, 400);
-  assert.equal((await t.api("POST", "/api/customer/orders", { addressId: address, items: [{ variantId: ids.jacket, quantity: 1 }] })).status, 401);
+  assert.equal((await t.api("POST", "/api/customer/orders", { deliveryPointId: address, items: [{ variantId: ids.jacket, quantity: 1 }] })).status, 401);
   const unvAddress = await addr(unverified);
   const u = await place([{ variantId: ids.jacket, quantity: 1 }], unverified, unvAddress);
   assert.equal(u.status, 403); assert.equal(u.body.code, "email_unverified");
-  assert.equal((await place([{ variantId: ids.jacket, quantity: 1 }], other)).status, 400); // someone else's address
+  assert.equal((await t.api("POST", "/api/customer/orders", { items: [{ variantId: ids.jacket, quantity: 1 }] }, cust)).status, 400); // no delivery point
+  const gone = (await place([{ variantId: ids.jacket, quantity: 1 }], cust, "11111111-1111-4111-8111-111111111111"));
+  assert.equal(gone.status, 400); assert.equal(gone.body.code, "delivery_point");
+  await t.pool.query(`UPDATE delivery_points SET active = false WHERE id = $1`, [address]);
+  assert.equal((await place([{ variantId: ids.jacket, quantity: 1 }])).status, 400); // switched off by the team
+  await t.pool.query(`UPDATE delivery_points SET active = true WHERE id = $1`, [address]);
   const over = await place([{ variantId: ids.mat, quantity: 1 }, { variantId: ids.jacket, quantity: 4 }]);
   assert.equal(over.status, 409); assert.match(over.body.message, /Only 3 left/);
   assert.equal(await stockOf(ids.jacket), 3); // the untracked mat in the same cart did not partly go through
@@ -111,10 +121,11 @@ test("checkout refuses bad carts without touching stock", async () => {
 });
 
 test("two shoppers cannot buy the last pair", async () => {
+  require("../src/shared/middleware/rate-limit").rateLimit.resetAll();
   const [a, b] = [await addr(cust), await addr(other)];
   const [r1, r2] = await Promise.all([
-    t.api("POST", "/api/customer/orders", { addressId: a, items: [{ variantId: ids.shoe2, quantity: 1 }] }, cust),
-    t.api("POST", "/api/customer/orders", { addressId: b, items: [{ variantId: ids.shoe2, quantity: 1 }] }, other),
+    t.api("POST", "/api/customer/orders", { deliveryPointId: a, items: [{ variantId: ids.shoe2, quantity: 1 }] }, cust),
+    t.api("POST", "/api/customer/orders", { deliveryPointId: b, items: [{ variantId: ids.shoe2, quantity: 1 }] }, other),
   ]);
   assert.deepEqual([r1.status, r2.status].sort(), [201, 409]);
   assert.equal(await stockOf(ids.shoe2), 0);
@@ -140,13 +151,15 @@ test("customers see only their own orders and can cancel until the seller confir
   assert.equal(await stockOf(ids.jacket), 3);
 });
 
-test("sellers see only their own orders, with delivery details; admins see everything", async () => {
+test("sellers see only their own orders, without the customer's details; admins see everything", async () => {
   const o = ids.order;
   const samList = (await t.api("GET", "/api/vendor/orders", null, sam)).body;
   assert.ok(samList.data.some((x) => x.number === o.number));
   const samPart = o.sellerOrders.find((s) => s.seller.name === "Sam Sports");
   const d = (await t.api("GET", `/api/vendor/orders/${samPart.id}`, null, sam)).body.data;
-  assert.equal(d.shipTo.line1, "5 Ngong Rd"); assert.equal(d.customer.phone, "0711000000"); assert.equal(d.items.length, 2);
+  assert.equal(d.shipTo, undefined); assert.equal(d.customer, undefined); assert.equal(d.items.length, 2); // RunnerMKT delivers, so sellers don't get the customer's address or phone
+  assert.ok(!JSON.stringify(d).includes("0711000000") && !JSON.stringify(d).includes("cora@x.test"));
+  assert.equal(d.dropOff.name, "SportTechies Innovations Pickup Station");
   assert.equal(d.items.some((i) => i.name === "Road Shoe"), false);
   assert.equal((await t.api("GET", `/api/vendor/orders/${samPart.id}`, null, ann)).status, 404);
   assert.equal((await t.api("GET", "/api/vendor/orders?status=cancelled", null, ann)).body.total, 1);

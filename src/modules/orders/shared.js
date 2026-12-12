@@ -1,13 +1,13 @@
 // Pricing a cart and the order shapes shared by the customer, seller and admin APIs.
 const { z } = require("zod");
 const { query } = require("../../config/db");
-const settings = require("../../shared/settings");
 
 const MAX_LINES = 40, MAX_QTY = 99;
 const cartBody = z.object({
   items: z.array(z.object({ variantId: z.string().uuid(), quantity: z.coerce.number().int().min(1).max(MAX_QTY) })).max(MAX_LINES),
   couponCode: z.string().trim().max(40).optional().nullable(),
   paymentMethod: z.enum(["cod", "mpesa", "paystack", "invoice"]).optional(),
+  deliveryPointId: z.string().uuid().optional().nullable(),
 });
 
 /** Merges duplicate options into one line. */
@@ -17,7 +17,13 @@ function mergeItems(items) {
   return [...map].map(([variantId, quantity]) => ({ variantId, quantity }));
 }
 
-const shippingFor = (subtotal, cfg) => (cfg.freeOverCents != null && subtotal >= cfg.freeOverCents ? 0 : cfg.shippingCents);
+/** The delivery point a shopper chose (must be active). Returns null when none was chosen yet. */
+async function loadPoint(id, db = { query }) {
+  if (!id) return null;
+  const p = (await db.query(`SELECT * FROM delivery_points WHERE id = $1 AND active`, [id])).rows[0];
+  return p || null;
+}
+const pointOut = (p) => ({ id: p.id, name: p.name, type: p.type, feeCents: p.fee_cents, estimatedDays: p.estimated_days, description: p.description });
 
 /**
  * Looks up the live price and stock of every option in a cart. `db` can be a transaction client
@@ -50,8 +56,7 @@ async function loadLines(items, db = { query }, lock = false) {
 }
 
 /** Groups priced lines by seller and adds delivery fees and totals (only counting lines that can be bought). */
-async function summarise(lines) {
-  const cfg = await settings.get("checkout");
+async function summarise(lines, point = null) {
   const groups = new Map();
   for (const l of lines) {
     if (l.gone || l.available < 1) continue;
@@ -61,9 +66,10 @@ async function summarise(lines) {
     g.lines.push({ ...l, quantity: qty });
     g.subtotalCents += qty * l.priceCents;
   }
-  const out = [...groups.values()].map((g) => ({ ...g, shippingCents: shippingFor(g.subtotalCents, cfg), seller: { id: g.seller.id, slug: g.seller.slug, name: g.seller.name } }));
+  const out = [...groups.values()].map((g) => ({ ...g, shippingCents: 0, seller: { id: g.seller.id, slug: g.seller.slug, name: g.seller.name } }));
   out.forEach((g) => (g.totalCents = g.subtotalCents + g.shippingCents));
-  const subtotal = out.reduce((n, g) => n + g.subtotalCents, 0), shipping = out.reduce((n, g) => n + g.shippingCents, 0);
+  // One parcel, one delivery fee, kept by RunnerMKT.
+  const subtotal = out.reduce((n, g) => n + g.subtotalCents, 0), shipping = out.length && point ? point.fee_cents : 0;
   return { groups: out, subtotalCents: subtotal, shippingCents: shipping, totalCents: subtotal + shipping, currencies: [...new Set(lines.filter((l) => !l.gone).map((l) => l.currency))] };
 }
 
@@ -72,7 +78,7 @@ const eventOut = (e) => ({ status: e.status, by: e.actor_role, note: e.note, at:
 const sellerOrderOut = (so, items, events = [], internal = false) => ({
   id: so.id, status: so.status, subtotalCents: so.subtotal_cents, shippingCents: so.shipping_cents, discountCents: so.discount_cents || 0, totalCents: so.total_cents,
   seller: { id: so.seller_id, name: so.seller_name, slug: so.seller_slug }, cancelledBy: so.cancelled_by, cancelReason: so.cancel_reason, cancelledAt: so.cancelled_at,
-  confirmedAt: so.confirmed_at, shippedAt: so.shipped_at, deliveredAt: so.delivered_at, carrier: so.carrier, trackingRef: so.tracking_ref,
+  confirmedAt: so.confirmed_at, receivedAt: so.received_at, packedAt: so.packed_at, shippedAt: so.shipped_at, deliveredAt: so.delivered_at, carrier: so.carrier, trackingRef: so.tracking_ref,
   items: items.map(itemOut), timeline: events.map(eventOut),
   ...(internal ? { commissionBps: so.commission_bps, commissionCents: so.commission_cents } : {}),
 });
@@ -80,6 +86,7 @@ const orderOut = (o, sellerOrders) => ({
   id: o.id, number: o.number, currency: o.currency, paymentMethod: o.payment_method, paymentStatus: o.payment_status, paidAt: o.paid_at, refundedCents: o.refunded_cents || 0, subtotalCents: o.subtotal_cents, shippingCents: o.shipping_cents, discountCents: o.discount_cents || 0, couponCode: o.coupon_code, guest: !o.customer_id, totalCents: o.total_cents,
   createdAt: o.created_at, note: o.note, contact: { name: o.contact_name, email: o.contact_email, phone: o.contact_phone },
   shipTo: { recipient: o.ship_recipient, phone: o.ship_phone, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, region: o.ship_region, postalCode: o.ship_postal_code, country: o.ship_country },
+  deliveryPoint: { id: o.delivery_point_id, name: o.delivery_point_name, type: o.delivery_point_type },
   sellerOrders,
 });
 
@@ -99,4 +106,4 @@ async function loadSellerOrders(orderIds, { internal = false } = {}) {
   return map;
 }
 
-module.exports = { eventOut, cartBody, MAX_QTY, mergeItems, loadLines, summarise, orderOut, sellerOrderOut, itemOut, loadSellerOrders };
+module.exports = { eventOut, cartBody, MAX_QTY, mergeItems, loadLines, summarise, orderOut, sellerOrderOut, itemOut, loadSellerOrders, loadPoint, pointOut };

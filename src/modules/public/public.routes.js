@@ -12,6 +12,7 @@ router.get("/products", c.list);
 router.get("/products/:slug", c.detail);
 router.get("/sellers/:slug", c.seller);
 router.post("/cart", c.cart);
+router.get("/delivery-points", c.deliveryPoints);
 router.get("/products/:slug/reviews", c.reviews);
 
 // Guests: place an order and follow it with the order number + email. Tighter limits, since nobody is signed in.

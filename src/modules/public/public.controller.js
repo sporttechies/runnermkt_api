@@ -3,7 +3,7 @@
 const { query } = require("../../config/db");
 const { HttpError } = require("../../shared/http-error");
 const { wrap, int } = require("../admin/util");
-const { cartBody, loadLines, summarise } = require("../orders/shared");
+const { cartBody, loadLines, summarise, loadPoint, pointOut } = require("../orders/shared");
 const coupons = require("../orders/coupons");
 const { reviewOut } = require("../orders/reviews");
 
@@ -80,7 +80,8 @@ const safeLine = (l) => (l.gone && !l.name
 const cart = wrap(async (req, res) => {
   const b = cartBody.parse(req.body);
   const lines = await loadLines(b.items);
-  const sum = await summarise(lines);
+  const point = await loadPoint(b.deliveryPointId);
+  const sum = await summarise(lines, point);
   let coupon = null, discountCents = 0;
   if (b.couponCode && b.couponCode.trim() && sum.subtotalCents > 0) {
     try {
@@ -96,6 +97,7 @@ const cart = wrap(async (req, res) => {
     coupon, discountCents,
     lines: lines.map(safeLine),
     groups: sum.groups.map((g) => ({ ...g, lines: g.lines.map(safeLine) })),
+    deliveryPoint: point ? pointOut(point) : null,
     subtotalCents: sum.subtotalCents, shippingCents: sum.shippingCents, totalCents: sum.totalCents - discountCents, currency: sum.currencies[0] || "KES", mixedCurrencies: sum.currencies.length > 1,
   });
 });
@@ -165,4 +167,10 @@ const seller = wrap(async (req, res) => {
   res.json({ data: { slug: s.slug, name: s.name, description: s.description, logoUrl: s.logo_url, city: s.city, country: s.country, websiteUrl: s.website_url, since: s.approved_at } });
 });
 
-module.exports = { reviews, cart, categories, list, home, detail, seller };
+const deliveryPoints = wrap(async (_req, res) => {
+  const { rows } = await query(`SELECT * FROM delivery_points WHERE active ORDER BY sort_order, name`);
+  res.set("Cache-Control", "public, max-age=30");
+  res.json({ data: rows.map(pointOut) });
+});
+
+module.exports = { deliveryPoints, reviews, cart, categories, list, home, detail, seller };
