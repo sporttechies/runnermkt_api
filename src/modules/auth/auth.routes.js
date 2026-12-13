@@ -10,6 +10,7 @@ const loginIpLimit = rateLimit({ name: "login-ip", windowMs: 15 * 60 * 1000, max
 const mailLimit = rateLimit({ name: "mail", windowMs: 15 * 60 * 1000, max: 20, message: "Too many requests. Please try again later." });
 
 router.post("/login", loginIpLimit, loginLimit, c.login);
+router.post("/google", loginIpLimit, c.googleSignIn);
 router.get("/me", requireAuth, c.me);
 router.post("/password", requireAuth, c.changePassword);
 router.post("/sign-out-everywhere", requireAuth, c.signOutEverywhere);

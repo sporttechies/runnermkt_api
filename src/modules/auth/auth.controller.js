@@ -9,6 +9,9 @@ const { AUDIENCE_TYPES, SESSION, publicUser } = require("../../shared/accounts")
 const tokens = require("../../shared/email-tokens");
 const notify = require("../../shared/mail/notify");
 const audit = require("../../shared/audit");
+const google = require("../../shared/google");
+const settings = require("../../shared/settings");
+const crypto = require("crypto");
 
 const wrap = (fn) => async (req, res, next) => {
   try {
@@ -41,6 +44,44 @@ const login = wrap(async (req, res) => {
   await query(`UPDATE auth_accounts SET last_login_at = now() WHERE id = $1`, [a.id]);
   if (b.audience === "staff") await audit.record(req, { action: "auth.login", summary: "Signed in", actor: { id: a.id, name: a.name, email: a.email, role: a.account_type }, status: 200 });
   res.json({ token: signToken({ sub: a.id, role: a.account_type }, SESSION[a.account_type]), user: publicUser(a) });
+});
+
+// "Continue with Google" (customers only). A verified Google email signs into the matching customer account,
+// links to it if it was created with a password, or creates a new customer account.
+const googleBody = z.object({ credential: z.string().min(20).max(4000) });
+const googleSignIn = wrap(async (req, res) => {
+  const { credential } = googleBody.parse(req.body);
+  const g = await google.verify(credential);
+  if (!g.email || !g.emailVerified) throw new HttpError(400, "Your Google account does not have a verified email, so we cannot use it to sign in.");
+  const cols = `id, email, display_name AS name, account_type, account_status, email_verified_at, password_set, google_sub`;
+  let a = (await query(`SELECT ${cols} FROM auth_accounts WHERE google_sub = $1`, [g.sub])).rows[0];
+  let created = false;
+  if (!a) {
+    a = (await query(`SELECT ${cols} FROM auth_accounts WHERE lower(email) = $1`, [g.email])).rows[0];
+    if (a) {
+      if (a.account_type !== "customer") throw new HttpError(409, "This email belongs to a seller or staff account. Sign in to that app instead.");
+      if (a.google_sub && a.google_sub !== g.sub) throw new HttpError(409, "This email is already linked to a different Google account.");
+      if (a.account_status === "active") await query(`UPDATE auth_accounts SET google_sub = $2, email_verified_at = COALESCE(email_verified_at, now()), updated_at = now() WHERE id = $1`, [a.id, g.sub]);
+    } else {
+      await settings.assertSignupsOpen("customers");
+      const { pool } = require("../../config/db");
+      const { createAccount } = require("../../shared/accounts");
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const name = (g.name || g.email.split("@")[0]).slice(0, 120);
+        const acc = await createAccount({ email: g.email, name, password: crypto.randomBytes(24).toString("hex"), type: "customer", verified: true, passwordSet: false }, client);
+        await client.query(`UPDATE auth_accounts SET google_sub = $2 WHERE id = $1`, [acc.id, g.sub]);
+        await client.query(`INSERT INTO customers (account_id) VALUES ($1)`, [acc.id]);
+        await client.query("COMMIT");
+        a = { ...acc, account_status: "active" };
+        created = true;
+      } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
+    }
+  }
+  if (a.account_status !== "active") return res.status(401).json({ message: "This account is not active. Contact support." });
+  await query(`UPDATE auth_accounts SET last_login_at = now() WHERE id = $1`, [a.id]);
+  res.status(created ? 201 : 200).json({ token: signToken({ sub: a.id, role: "customer" }, SESSION.customer), user: publicUser({ ...a, email_verified_at: a.email_verified_at || new Date() }), created });
 });
 
 const me = wrap(async (req, res) => res.json({ user: publicUser({ ...req.user, passwordSet: req.user.passwordSet }) }));
@@ -98,4 +139,4 @@ const reset = wrap(async (req, res) => {
   res.json({ ok: true });
 });
 
-module.exports = { login, me, changePassword, signOutEverywhere, verify, resend, forgot, reset, wrap };
+module.exports = { googleSignIn, login, me, changePassword, signOutEverywhere, verify, resend, forgot, reset, wrap };
