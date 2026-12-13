@@ -2,6 +2,7 @@ const router = require("express").Router();
 const c = require("./public.controller");
 const g = require("./guest.controller");
 const pay = require("../payments/public.controller");
+const custom = require("../custom/public.controller");
 const { rateLimit } = require("../../shared/middleware/rate-limit");
 
 // Generous: enough for a busy shopper, low enough to slow down scrapers.
@@ -29,6 +30,11 @@ router.post("/track/pay/mpesa", start, g.payMpesa);
 router.post("/track/pay/paystack", start, g.payPaystack);
 router.post("/track/pay/check", lookup, g.payCheck);
 router.post("/track/invoice-claim", lookup, g.invoiceClaim);
+
+// Custom curio requests: anyone may ask, so the limits are tight.
+router.get("/custom-requests/item-types", custom.itemTypes);
+router.post("/custom-requests", rateLimit({ name: "custom-hour", windowMs: 60 * 60 * 1000, max: 12, message: "Too many requests from this network. Please try again later." }), rateLimit({ name: "custom-min", windowMs: 60 * 1000, max: 4, message: "Please wait a minute before sending another request." }), custom.create);
+router.post("/custom-requests/track", lookup, custom.track);
 
 // Payments: what the store may offer, and the calls providers make to us.
 router.get("/payment-methods", pay.methods);

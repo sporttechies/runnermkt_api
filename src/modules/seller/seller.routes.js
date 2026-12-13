@@ -5,10 +5,14 @@ const p = require("./products.controller");
 const ord = require("./orders.controller");
 const earn = require("./earnings.controller");
 const eng = require("./engagement.controller");
+const custom = require("../custom/seller.controller");
 
 const { sellerOnly, approvedOnly } = c;
 router.post("/register", rateLimit({ name: "seller-register", windowMs: 60 * 60 * 1000, max: 10, message: "Too many sign-ups from this network. Please try again later." }), c.register);
 router.get("/me", sellerOnly, c.me);
+router.get("/custom-requests", sellerOnly, approvedOnly, custom.list);
+router.get("/custom-requests/:id", sellerOnly, approvedOnly, custom.get);
+router.post("/custom-requests/:id/action", sellerOnly, approvedOnly, custom.act);
 router.get("/summary", sellerOnly, c.summary);
 router.patch("/profile", sellerOnly, c.profilePatch);
 

@@ -350,7 +350,93 @@ function returnStatus({ ret, order, status }) {
   };
 }
 
-module.exports = {
+
+// ---- Custom curio requests -------------------------------------------------------------
+const ITEM_LABELS = { bracelet: "Bracelet", necklace: "Necklace", anklet: "Anklet", keyring: "Key ring", earrings: "Earrings", other: "Something else" };
+const crTrack = (r) => `${storeUrl()}/custom/track?number=${encodeURIComponent(r.number)}&email=${encodeURIComponent(r.contact_email)}`;
+const crSummary = (r) => detailsTable([["Request", r.number], ["Item", `${ITEM_LABELS[r.item_type] || r.item_type} x ${r.quantity}`]]);
+const quote = (r) => `<div style="margin:16px 0;padding:14px 16px;background:#f8fafc;border-left:4px solid #e4222a;white-space:pre-wrap">${esc(r.description)}</div>`;
+
+function customRequestReceived(r) {
+  return {
+    subject: `We received your custom request ${r.number}`,
+    html: layout({
+      preheader: "Thank you. We will contact you soon to confirm the details.",
+      heading: `Thank you, ${r.contact_name.split(" ")[0]}`,
+      bodyHtml: `<p>We received your request for a custom piece. Our team will contact you within one working day to confirm the design and the price. Once everything is agreed, a custom piece usually takes about <strong>${r.estimated_days} days</strong> to make.</p>${crSummary(r)}<p><strong>What you wrote</strong></p>${quote(r)}${r.image_url ? `<p>Your reference picture is attached to the request.</p>` : ""}<p>Keep this email: your request number is <strong>${esc(r.number)}</strong>.</p>`,
+      cta: { label: "Follow my request", href: crTrack(r) },
+    }),
+    text: `We received your custom request ${r.number}. We will contact you within one working day. ${crTrack(r)}`,
+  };
+}
+function adminCustomRequest(r) {
+  return {
+    subject: `New custom request ${r.number}`,
+    html: layout({
+      preheader: `${r.contact_name} wants a custom ${r.item_type}.`,
+      heading: "A customer asked for a custom piece",
+      bodyHtml: `${detailsTable([["Request", r.number], ["Item", `${ITEM_LABELS[r.item_type] || r.item_type} x ${r.quantity}`], ["Customer", r.contact_name], ["Email", r.contact_email], ["Phone", r.contact_phone], ["Country", r.country], ["Language", r.language]])}${quote(r)}${r.image_url ? `<p><a href="${esc(r.image_url)}">Open reference picture</a></p>` : ""}`,
+      cta: { label: "Open request", href: `${adminUrl()}/custom/${r.id}` },
+    }),
+    text: `New custom request ${r.number} from ${r.contact_name}. ${adminUrl()}/custom/${r.id}`,
+  };
+}
+function customRequestStatus(r, { message } = {}) {
+  const days = `about ${r.estimated_days} day${r.estimated_days === 1 ? "" : "s"}`;
+  const copy = {
+    contacted: ["We are in touch about your custom piece", "Our team has a question or update for you."],
+    confirmed: ["Your custom piece is confirmed", `The design and price are confirmed${r.price_cents != null ? `: ${money(Number(r.price_cents), "KES")}` : ""}. Our craftsperson is starting now and it should be ready in ${days}.`],
+    in_progress: ["We have started making your piece", `Your custom piece is being made now. It should be ready in ${days}.`],
+    ready: ["Your custom piece is ready", "It is ready. We will contact you to arrange delivery in Iten or pickup from our station."],
+    completed: ["Your custom piece was delivered", "Thank you for choosing RunnerMKT. We hope you love it."],
+    cancelled: ["Your custom request was cancelled", "This request was cancelled. Contact us if you would like to start a new one."],
+  }[r.status];
+  if (!copy) return null;
+  return {
+    subject: `${copy[0]} (${r.number})`,
+    html: layout({
+      preheader: copy[1],
+      heading: copy[0],
+      bodyHtml: `<p>${esc(copy[1])}</p>${message ? `<div style="margin:16px 0;padding:14px 16px;background:#f8fafc;border-left:4px solid #17633e;white-space:pre-wrap">${esc(message)}</div>` : ""}${crSummary(r)}`,
+      cta: { label: "Follow my request", href: crTrack(r) },
+    }),
+    text: `${copy[0]} (${r.number}). ${copy[1]}${message ? ` ${message}` : ""} ${crTrack(r)}`,
+  };
+}
+function sellerCustomConfirmed(r) {
+  return {
+    subject: `Go ahead: ${r.number} is confirmed`,
+    html: layout({
+      preheader: "The customer agreed. You can start making it.",
+      heading: "Go ahead and make it",
+      bodyHtml: `${detailsTable([["Request", r.number], ["Your price", r.seller_price_cents != null ? money(Number(r.seller_price_cents), "KES") : ""], ["Ready within", `${r.seller_days || r.estimated_days} days`]])}<p>RunnerMKT confirmed the price with the customer. Please open the request, press <strong>Accept and start making</strong>, and bring the finished piece to RunnerMKT.</p>`,
+      cta: { label: "Open request", href: `${vendorUrl()}/custom/${r.id}` },
+    }),
+    text: `Go ahead: ${r.number} is confirmed. ${vendorUrl()}/custom/${r.id}`,
+  };
+}
+function sellerCustomRequest(r) {
+  return {
+    subject: `Custom piece to make: ${r.number}`,
+    html: layout({
+      preheader: `RunnerMKT asked you to make a custom ${r.item_type}.`,
+      heading: "A custom piece for you to make",
+      bodyHtml: `${detailsTable([["Request", r.number], ["Item", `${ITEM_LABELS[r.item_type] || r.item_type} x ${r.quantity}`], ["Ready within", `${r.estimated_days} days`]])}<p><strong>The design</strong></p>${quote({ description: r.english_brief || r.description })}${r.image_url ? `<p><a href="${esc(r.image_url)}">Open the reference picture</a></p>` : ""}<p>Please accept it in the seller app, and bring the finished piece to RunnerMKT. We handle delivery.</p>`,
+      cta: { label: "Open request", href: `${vendorUrl()}/custom/${r.id}` },
+    }),
+    text: `Custom piece to make: ${r.number}. ${vendorUrl()}/custom/${r.id}`,
+  };
+}
+function adminCustomRequestSeller(r, { kind, sellerName, note }) {
+  const heading = kind === "declined" ? `${sellerName} cannot make ${r.number}` : kind === "quoted" ? `${sellerName} sent a price for ${r.number}` : `${r.number} is ready`;
+  return {
+    subject: heading,
+    html: layout({ preheader: heading, heading, bodyHtml: `${crSummary(r)}${kind === "quoted" ? detailsTable([["Seller price", r.seller_price_cents != null ? money(Number(r.seller_price_cents), "KES") : ""], ["Days needed", r.seller_days]]) : ""}${note ? `<p><strong>${kind === "declined" ? "Reason" : "Note"}:</strong> ${esc(note)}</p>` : ""}<p>${kind === "declined" ? "The request is back in your inbox so you can choose another seller." : kind === "quoted" ? "Set the price for the customer and confirm it to them." : "Collect it from the seller, then arrange delivery with the customer."}</p>`, cta: { label: "Open request", href: `${adminUrl()}/custom/${r.id}` } }),
+    text: `${heading}. ${adminUrl()}/custom/${r.id}`,
+  };
+}
+
+module.exports = { sellerCustomConfirmed, customRequestReceived, adminCustomRequest, customRequestStatus, sellerCustomRequest, adminCustomRequestSeller,
   paymentReceived, sellerPaid, invoiceClaimed, orderExpired, bankLines, reviewPosted, returnRequested, returnStatus, orderStatus, ledgerEntry, orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
   adminProductSubmitted, productReviewed,
   sellerApplicationReceived, adminNewSeller, sellerStatus, esc, layout, detailsTable, storeUrl, vendorUrl, adminUrl, securityLink, verifyEmail, passwordReset, staffInvite };

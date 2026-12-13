@@ -185,4 +185,39 @@ function orderExpired(orderId) {
   });
 }
 
-module.exports = { paymentReceived, invoiceClaimed, orderExpired, reviewPosted, returnRequested, returnStatusChanged, orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
+
+// ---- Custom curio requests ------------------------------------------------------------
+function customRequestReceived(r) {
+  return run("customRequestReceived", async () => {
+    sendMailSafe({ to: r.contact_email, ...templates.customRequestReceived(r) });
+    const to = await adminEmails();
+    if (to.length) sendMailSafe({ to, ...templates.adminCustomRequest(r) });
+  });
+}
+function customRequestAssigned(r) {
+  return run("customRequestAssigned", async () => {
+    if (r.seller_email) sendMailSafe({ to: r.seller_email, ...templates.sellerCustomRequest(r) });
+  });
+}
+/** Tells the customer about the new stage. A seller marking it ready also tells RunnerMKT to collect it. */
+function customRequestUpdated(r, { message, by } = {}) {
+  return run("customRequestUpdated", async () => {
+    const mail = templates.customRequestStatus(r, { message });
+    if (mail) sendMailSafe({ to: r.contact_email, ...mail });
+    if (by === "seller" && (r.status === "ready" || r.status === "quoted")) {
+      const to = await adminEmails();
+      if (to.length) sendMailSafe({ to, ...templates.adminCustomRequestSeller(r, { kind: r.status, sellerName: r.seller_name, note: r.status === "quoted" ? r.seller_note : undefined }) });
+    }
+  });
+}
+function customRequestConfirmed(r) {
+  return run("customRequestConfirmed", async () => { if (r.seller_email) sendMailSafe({ to: r.seller_email, ...templates.sellerCustomConfirmed(r) }); });
+}
+function customRequestDeclined(r, seller, note) {
+  return run("customRequestDeclined", async () => {
+    const to = await adminEmails();
+    if (to.length) sendMailSafe({ to, ...templates.adminCustomRequestSeller(r, { kind: "declined", sellerName: seller.name, note }) });
+  });
+}
+
+module.exports = { customRequestConfirmed, customRequestReceived, customRequestAssigned, customRequestUpdated, customRequestDeclined, paymentReceived, invoiceClaimed, orderExpired, reviewPosted, returnRequested, returnStatusChanged, orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
