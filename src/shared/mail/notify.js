@@ -71,6 +71,16 @@ function sellerStatusChanged(seller, outcome, note) {
   });
 }
 
+function verificationSubmitted(seller, label) {
+  return run("verificationSubmitted", async () => {
+    const to = await adminEmails();
+    if (to.length) sendMailSafe({ to, ...templates.adminVerificationSubmitted({ seller, label }) });
+  });
+}
+function verificationResult(seller, info) {
+  return run("verificationResult", async () => sendMailSafe({ to: seller.contactEmail, ...templates.sellerVerification({ seller, ...info }) }));
+}
+
 // ---- Products -------------------------------------------------------------------------
 function productSubmitted(product, seller) {
   return run("productSubmitted", async () => {
@@ -220,4 +230,4 @@ function customRequestDeclined(r, seller, note) {
   });
 }
 
-module.exports = { customRequestConfirmed, customRequestReceived, customRequestAssigned, customRequestUpdated, customRequestDeclined, paymentReceived, invoiceClaimed, orderExpired, reviewPosted, returnRequested, returnStatusChanged, orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };
+module.exports = { customRequestConfirmed, customRequestReceived, customRequestAssigned, customRequestUpdated, customRequestDeclined, paymentReceived, invoiceClaimed, orderExpired, reviewPosted, returnRequested, returnStatusChanged, orderStatusChanged, ledgerEntry, orderPlaced, orderCancelled, productSubmitted, productReviewed, sellerApplied, sellerStatusChanged, verificationSubmitted, verificationResult, run, adminEmails, sendVerification, sendPasswordReset, sendStaffInvite };

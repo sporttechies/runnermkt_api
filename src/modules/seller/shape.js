@@ -14,7 +14,7 @@ const sellerOut = (v, { forAdmin = false } = {}) => ({
   id: v.id, slug: v.slug, name: v.name, description: v.description, logoUrl: v.logo_url,
   contactName: v.contact_name, contactEmail: v.contact_email, contactPhone: v.contact_phone,
   country: v.country, city: v.city, address: v.address, websiteUrl: v.website_url, payoutDetails: v.payout_details,
-  isOfficial: !!v.is_official, status: v.status, commissionPercent: v.commission_bps / 100, approvedAt: v.approved_at, createdAt: v.created_at,
+  isOfficial: !!v.is_official, isVerified: !!v.is_verified, status: v.status, commissionPercent: v.commission_bps / 100, approvedAt: v.approved_at, createdAt: v.created_at,
   // Sellers see the note only while it matters (a rejection or a pause).
   reviewNote: forAdmin || v.status !== "approved" ? v.review_note : null,
   ...(forAdmin ? { adminNotes: v.admin_notes, accountId: v.account_id } : {}),

@@ -127,6 +127,26 @@ function sellerStatus({ seller: v, outcome, note }) {
   };
 }
 
+function adminVerificationSubmitted({ seller: v, label }) {
+  return {
+    subject: `Verification document to review: ${v.name}`,
+    html: layout({ preheader: `${v.name} uploaded ${label}.`, heading: "A document is waiting for review", bodyHtml: `<p>${esc(v.name)} uploaded: <strong>${esc(label)}</strong>.</p>`, cta: { label: "Open admin", href: adminUrl() } }),
+    text: `${v.name} uploaded ${label}. ${adminUrl()}`,
+  };
+}
+function sellerVerification({ seller: v, outcome, label, note }) {
+  const copy = {
+    verified: ["You're a verified seller", "Both of your documents were accepted. Shoppers now see a \"Verified seller\" badge on your products and shop page."],
+    rejected: ["A document needs another look", `We couldn't accept your ${label || "document"}. Please upload a clearer or correct copy.`],
+    revoked: ["Your verified badge was removed", "Your verified seller badge has been removed. Please upload your documents again."],
+  }[outcome];
+  return {
+    subject: `${copy[0]} - ${v.name}`,
+    html: layout({ preheader: copy[1], heading: copy[0], bodyHtml: `<p>${esc(copy[1])}</p>${note ? `<p><strong>Note from our team:</strong> ${esc(note)}</p>` : ""}`, cta: { label: "Open seller app", href: vendorUrl() } }),
+    text: `${copy[0]}. ${copy[1]}${note ? ` Note: ${note}` : ""} ${vendorUrl()}`,
+  };
+}
+
 function adminProductSubmitted({ product: p, seller: v }) {
   return {
     subject: `Product submitted for review: ${p.name}`,
@@ -438,5 +458,5 @@ function adminCustomRequestSeller(r, { kind, sellerName, note }) {
 
 module.exports = { sellerCustomConfirmed, customRequestReceived, adminCustomRequest, customRequestStatus, sellerCustomRequest, adminCustomRequestSeller,
   paymentReceived, sellerPaid, invoiceClaimed, orderExpired, bankLines, reviewPosted, returnRequested, returnStatus, orderStatus, ledgerEntry, orderConfirmation, sellerNewOrder, adminNewOrder, orderCancelled,
-  adminProductSubmitted, productReviewed,
+  adminProductSubmitted, productReviewed, adminVerificationSubmitted, sellerVerification,
   sellerApplicationReceived, adminNewSeller, sellerStatus, esc, layout, detailsTable, storeUrl, vendorUrl, adminUrl, securityLink, verifyEmail, passwordReset, staffInvite };

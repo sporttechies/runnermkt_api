@@ -23,6 +23,8 @@ app.use("/api/public/orders", (_req, res, next) => { res.set("Cache-Control", "n
 app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",").map((s) => s.trim()).filter(Boolean) || [], credentials: false }));
 // 3 MB: images arrive as base64 (the apps shrink them first).
 // rawBody is kept so Paystack webhook signatures can be checked.
+// Verification documents (PDF or scans) may be up to 5 MB, so that one route accepts a bigger body.
+app.use("/api/vendor/verification", express.json({ limit: "8mb" }));
 app.use(express.json({ limit: "3mb", verify: (req, _res, buf) => { req.rawBody = buf; } }));
 app.use(require("./shared/audit").middleware);
 

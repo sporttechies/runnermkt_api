@@ -8,6 +8,7 @@ const staff = require("./staff.controller");
 const audit = require("./audit.controller");
 const settings = require("./settings.controller");
 const sellers = require("./sellers.controller");
+const ver = require("../seller/verification");
 const catalogue = require("./catalogue.controller");
 const orders = require("./orders.controller");
 const finance = require("./finance.controller");
@@ -28,6 +29,10 @@ router.post("/accounts/:id/send-reset", staffOnly, accounts.sendReset);
 router.get("/sellers", staffOnly, sellers.list);
 router.get("/sellers/:id", staffOnly, sellers.get);
 router.patch("/sellers/:id", staffOnly, sellers.patch);
+router.get("/sellers/:id/verification", staffOnly, ver.adminGet);
+router.get("/sellers/:id/verification/:kind/file", staffOnly, ver.adminFile);
+router.post("/sellers/:id/verification/:kind/review", staffOnly, ver.adminReview);
+router.post("/sellers/:id/verification/revoke", staffOnly, ver.adminRevoke);
 router.post("/sellers/:id/status", staffOnly, sellers.setStatus);
 
 router.get("/categories", staffOnly, catalogue.categoryList);
