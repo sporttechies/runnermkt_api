@@ -14,7 +14,7 @@ const FROM = `FROM products p JOIN sellers s ON s.id = p.seller_id JOIN auth_acc
 // Same rule for every list and the detail page: out of stock means every active option is counted and at zero.
 const AVAIL = `EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.active AND (NOT v.track_stock OR v.stock > 0))`;
 const CARD_COLS = `p.id, p.slug, p.name, p.brand, p.summary, p.currency, p.featured, p.published_at,
-  s.name AS seller_name, s.slug AS seller_slug, c.name AS category_name, c.slug AS category_slug,
+  s.name AS seller_name, s.slug AS seller_slug, s.is_official AS seller_official, c.name AS category_name, c.slug AS category_slug,
   (SELECT min(price_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active) AS price_from,
   (SELECT max(compare_at_cents) FROM product_variants v WHERE v.product_id = p.id AND v.active AND compare_at_cents > price_cents) AS compare_at,
   (SELECT url FROM product_images i WHERE i.product_id = p.id ORDER BY i.sort_order, i.created_at LIMIT 1) AS image_url,
@@ -29,7 +29,7 @@ const CARD_COLS = `p.id, p.slug, p.name, p.brand, p.summary, p.currency, p.featu
 const card = (r) => ({
   id: r.id, slug: r.slug, name: r.name, brand: r.brand, summary: r.summary, currency: r.currency, featured: r.featured,
   priceFromCents: r.price_from, priceToCents: r.price_to, lowStock: r.low_stock, quickVariantId: r.quick_variant, compareAtCents: r.compare_at, ratingAvg: r.rating_avg == null ? null : Number(r.rating_avg), ratingCount: r.rating_count, imageUrl: r.image_url, hoverImageUrl: r.image_url_2, inStock: r.in_stock,
-  seller: { name: r.seller_name, slug: r.seller_slug }, category: r.category_slug ? { name: r.category_name, slug: r.category_slug } : null,
+  seller: { name: r.seller_name, slug: r.seller_slug, official: !!r.seller_official }, category: r.category_slug ? { name: r.category_name, slug: r.category_slug } : null,
 });
 
 const categories = wrap(async (_req, res) => {
@@ -133,7 +133,7 @@ const detail = wrap(async (req, res) => {
   res.json({
     data: {
       ...card(r), rating: rv.summary, reviews: rv.list, description: r.description, tags: r.tags,
-      seller: { name: r.seller_name, slug: r.seller_slug, description: r.seller_description, city: r.seller_city, country: r.seller_country, logoUrl: r.seller_logo },
+      seller: { name: r.seller_name, slug: r.seller_slug, description: r.seller_description, city: r.seller_city, country: r.seller_country, logoUrl: r.seller_logo, official: !!r.seller_official },
       images: images.rows.map((i) => ({ id: i.id, url: i.url, alt: i.alt })),
       // Exact counts stay private; the store only learns "available", "only a few left" or "sold out".
       variants: variants.rows.map((v) => {
@@ -167,11 +167,11 @@ const reviews = wrap(async (req, res) => {
 
 const seller = wrap(async (req, res) => {
   const s = (await query(
-    `SELECT s.id, s.slug, s.name, s.description, s.logo_url, s.city, s.country, s.website_url, s.approved_at
+    `SELECT s.id, s.slug, s.name, s.description, s.logo_url, s.city, s.country, s.website_url, s.approved_at, s.is_official
        FROM sellers s JOIN auth_accounts a ON a.id = s.account_id WHERE s.slug = $1 AND s.status = 'approved' AND a.account_status = 'active'`, [String(req.params.slug).slice(0, 120)])).rows[0];
   if (!s) throw new HttpError(404, "This seller isn't available");
   res.set("Cache-Control", "public, max-age=30");
-  res.json({ data: { slug: s.slug, name: s.name, description: s.description, logoUrl: s.logo_url, city: s.city, country: s.country, websiteUrl: s.website_url, since: s.approved_at } });
+  res.json({ data: { slug: s.slug, name: s.name, description: s.description, logoUrl: s.logo_url, city: s.city, country: s.country, websiteUrl: s.website_url, since: s.approved_at, official: !!s.is_official } });
 });
 
 const deliveryPoints = wrap(async (_req, res) => {

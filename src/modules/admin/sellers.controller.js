@@ -42,6 +42,7 @@ const patchBody = z.object({
   payoutDetails: clearable(1000),
   adminNotes: clearable(4000),
   commissionPercent: percent,
+  isOfficial: z.boolean(),
 }).partial();
 const COLS = { name: "name", description: "description", contactPhone: "contact_phone", country: "country", city: "city", address: "address", websiteUrl: "website_url", payoutDetails: "payout_details", adminNotes: "admin_notes" };
 
@@ -52,10 +53,13 @@ const patch = wrap(async (req, res) => {
   const sets = [], vals = [id];
   for (const [k, col] of Object.entries(COLS)) if (b[k] !== undefined) { vals.push(b[k]); sets.push(`${col} = $${vals.length}`); }
   if (b.commissionPercent !== undefined) { vals.push(Math.round(b.commissionPercent * 100)); sets.push(`commission_bps = $${vals.length}`); }
+  if (b.isOfficial !== undefined) { vals.push(b.isOfficial); sets.push(`is_official = $${vals.length}`); }
   if (!sets.length) throw new HttpError(400, "Nothing to update");
   await query(`UPDATE sellers SET ${sets.join(", ")}, updated_at = now() WHERE id = $1`, vals);
   if (b.commissionPercent !== undefined && b.commissionPercent !== before.commission_bps / 100)
     await audit.record(req, { action: "seller.commission_changed", summary: `Changed ${before.name}'s commission to ${b.commissionPercent}%`, entityType: "seller", entityId: id, meta: { from: before.commission_bps / 100, to: b.commissionPercent } });
+  if (b.isOfficial !== undefined && b.isOfficial !== !!before.is_official)
+    await audit.record(req, { action: b.isOfficial ? "seller.official_on" : "seller.official_off", summary: `${b.isOfficial ? "Marked" : "Removed"} ${before.name} ${b.isOfficial ? "as" : "from"} an official store`, entityType: "seller", entityId: id });
   res.json({ data: out(await load(id)) });
 });
 
