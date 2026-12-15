@@ -48,6 +48,6 @@ const returnReq = wrap(async (req, res) => res.status(201).json({ data: await ac
 const payMpesa = wrap(async (req, res) => res.json({ data: await actions.payMpesa(await find(req.body), req.body.phone) }));
 const payPaystack = wrap(async (req, res) => res.json(await actions.payPaystack(await find(req.body))));
 const payCheck = wrap(async (req, res) => res.json({ data: await actions.checkPayment(await find(req.body)) }));
-const invoiceClaim = wrap(async (req, res) => res.json({ data: await actions.claimInvoice(await find(req.body), req.body.reference) }));
+const invoiceClaim = wrap(async (req, res) => res.json({ data: await actions.claimInvoice(await find(req.body), req.body) }));
 
 module.exports = { place, track, cancel, review, returnReq, payMpesa, payPaystack, payCheck, invoiceClaim };

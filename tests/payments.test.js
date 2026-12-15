@@ -233,3 +233,20 @@ test("cash on delivery: RunnerMKT collects it and owes the seller their share", 
   assert.equal((await track(o, email)).paymentStatus, "paid"); // cash received at the door
   assert.equal((await t.api("POST", "/api/public/track/pay/mpesa", { number: o.number, email, phone: "0712345678" })).status, 409);
 });
+
+test("invoice claim: method, code, amount and payer are kept; a bad M-Pesa code is refused; the customer can correct it", async () => {
+  const email = "claim@guest.test";
+  const dp = { deliveryPointId: await require("./helpers").pickupPoint(t) };
+  const o = (await t.api("POST", "/api/public/orders", { items: [{ variantId: ids.jacket, quantity: 1 }], contact: { name: "Cleo", email, phone: "0722000000" }, ...dp, paymentMethod: "invoice" })).body.data;
+  const claim = (b) => t.api("POST", "/api/public/track/invoice-claim", { number: o.number, email, ...b });
+  assert.equal((await claim({ method: "mpesa", reference: "NOPE" })).status, 400);
+  assert.equal((await claim({ method: "mpesa", reference: "SHK7XY12AB", amount: "abc" })).status, 400);
+  const r = await claim({ method: "mpesa", reference: "shk7xy12ab", amount: "1,500", payer: "0711000000" });
+  assert.equal(r.status, 200);
+  const inv = r.body.data.invoice;
+  assert.equal(inv.customerReference, "SHK7XY12AB"); assert.equal(inv.claimMethod, "mpesa"); assert.equal(inv.claimAmountCents, 150000); assert.equal(inv.claimPayer, "0711000000");
+  const fix = await claim({ method: "bank", reference: "BANK-SLIP-99" });
+  assert.equal(fix.body.data.invoice.claimMethod, "bank"); assert.equal(fix.body.data.invoice.claimAmountCents, null);
+  const row = (await t.api("GET", "/api/admin/payments?filter=awaiting", null, boss)).body.data.find((x) => x.orderNumber === o.number);
+  assert.equal(row.claimMethod, "bank"); assert.equal(row.customerReference, "BANK-SLIP-99");
+});

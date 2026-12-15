@@ -58,7 +58,7 @@ async function loadInvoice(order) {
   const cfg = await settings.get("payments");
   return {
     number: inv.number, issuedAt: inv.issued_at, dueAt: inv.due_at, status: order.payment_status === "paid" ? "paid" : "unpaid", paidAt: order.paid_at,
-    customerReference: inv.customer_reference, reportedAt: inv.reported_at, bank: cfg.bank,
+    customerReference: inv.customer_reference, reportedAt: inv.reported_at, claimMethod: inv.claim_method, claimAmountCents: inv.claim_amount_cents, claimPayer: inv.claim_payer, bank: cfg.bank,
     amountCents: order.payment_status === "paid" ? undefined : await amountDue({ query }, order.id), // still to pay
   };
 }
@@ -163,13 +163,27 @@ async function paystackWebhook(rawBody, signature, body) {
 
 // ---------------------------------------------------------------- Invoices and manual payments
 
-/** The customer says they have paid an invoice, and gives the bank slip / M-Pesa code so the team can find it. */
-async function claimInvoice(order, reference) {
+/** The customer says they have paid an invoice, and gives how they paid plus the M-Pesa code / bank slip number so the team can find it.
+ *  They can send it again to correct a typo, until the team confirms the payment. */
+async function claimInvoice(order, input) {
+  const body = typeof input === "string" ? { reference: input } : input || {};
   if (order.payment_method !== "invoice") throw new HttpError(409, "This order doesn't have an invoice.");
   if (order.payment_status === "paid") throw new HttpError(409, "This order is already paid. Thank you!");
-  const ref = String(reference || "").trim().slice(0, 120);
-  if (ref.length < 3) throw new HttpError(400, "Enter the transaction code or bank slip number.");
-  await query(`UPDATE invoices SET customer_reference = $2, reported_at = now() WHERE order_id = $1`, [order.id, ref]);
+  const method = body.method === "mpesa" || body.method === "bank" ? body.method : null;
+  let ref = String(body.reference || "").trim().slice(0, 120);
+  if (ref.length < 3) throw new HttpError(400, method === "mpesa" ? "Enter the M-Pesa confirmation code." : "Enter the transaction code or bank slip number.");
+  if (method === "mpesa") {
+    ref = ref.toUpperCase().replace(/\s+/g, "");
+    if (!/^[A-Z0-9]{8,12}$/.test(ref)) throw new HttpError(400, "An M-Pesa code has 10 letters and numbers, for example SHK7XY12AB. Please check it.");
+  }
+  let amountCents = null;
+  if (body.amount !== undefined && body.amount !== null && String(body.amount).trim() !== "") {
+    const n = Number(String(body.amount).replace(/,/g, ""));
+    if (!Number.isFinite(n) || n <= 0 || n > 10_000_000) throw new HttpError(400, "Enter the amount you paid, for example 1500.");
+    amountCents = Math.round(n * 100);
+  }
+  const payer = String(body.payer || "").trim().slice(0, 80) || null;
+  await query(`UPDATE invoices SET customer_reference = $2, reported_at = now(), claim_method = $3, claim_amount_cents = $4, claim_payer = $5 WHERE order_id = $1`, [order.id, ref, method, amountCents, payer]);
   notify.invoiceClaimed(order.id);
 }
 

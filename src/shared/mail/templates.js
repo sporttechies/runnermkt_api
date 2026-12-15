@@ -231,11 +231,12 @@ function sellerPaid({ order, sellerOrder: so }) {
     text: `Order ${order.number} is paid. ${vendorUrl()}/orders/${so.id}`,
   };
 }
-function invoiceClaimed({ order, reference }) {
+function invoiceClaimed({ order, reference, method, amountCents, payer }) {
+  const how = method === "mpesa" ? "M-Pesa" : method === "bank" ? "Bank transfer" : null;
   return {
     subject: `Customer says order ${order.number} is paid`,
-    html: layout({ preheader: "Please check and confirm.", heading: "A customer says they paid an invoice", bodyHtml: `${detailsTable([["Order", order.number], ["Customer", order.contact.name], ["Amount", money(order.totalCents, order.currency)], ["Their reference", reference]])}<p>Check your bank, paybill or till, then confirm the payment in the admin console.</p>`, cta: { label: "Open payments", href: `${adminUrl()}/payments` } }),
-    text: `Order ${order.number}: customer reference ${reference}. ${adminUrl()}/payments`,
+    html: layout({ preheader: "Please check and confirm.", heading: "A customer says they paid an invoice", bodyHtml: `${detailsTable([["Order", order.number], ["Customer", order.contact.name], ["Amount", money(order.totalCents, order.currency)], ["Their reference", reference], ...(how ? [["Paid by", how]] : []), ...(amountCents ? [["Amount they say they paid", money(amountCents, order.currency)]] : []), ...(payer ? [["Paid from (name / phone)", payer]] : [])])}<p>Check your bank, paybill or till, then confirm the payment in the admin console.</p>`, cta: { label: "Open payments", href: `${adminUrl()}/payments` } }),
+    text: `Order ${order.number}: ${how ? how + ", " : ""}customer reference ${reference}${amountCents ? `, amount ${money(amountCents, order.currency)}` : ""}${payer ? `, from ${payer}` : ""}. ${adminUrl()}/payments`,
   };
 }
 function orderExpired({ order }) {

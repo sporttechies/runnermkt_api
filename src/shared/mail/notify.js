@@ -183,9 +183,9 @@ function paymentReceived(orderId) {
 function invoiceClaimed(orderId) {
   return run("invoiceClaimed", async () => {
     const order = await fullOrder(orderId);
-    const inv = (await query(`SELECT customer_reference FROM invoices WHERE order_id = $1`, [orderId])).rows[0];
+    const inv = (await query(`SELECT customer_reference, claim_method, claim_amount_cents, claim_payer FROM invoices WHERE order_id = $1`, [orderId])).rows[0];
     const to = await adminEmails();
-    if (order && inv && to.length) sendMailSafe({ to, ...templates.invoiceClaimed({ order, reference: inv.customer_reference }) });
+    if (order && inv && to.length) sendMailSafe({ to, ...templates.invoiceClaimed({ order, reference: inv.customer_reference, method: inv.claim_method, amountCents: inv.claim_amount_cents, payer: inv.claim_payer }) });
   });
 }
 function orderExpired(orderId) {
