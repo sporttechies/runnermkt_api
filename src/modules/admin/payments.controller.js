@@ -55,7 +55,7 @@ async function orderPayments(order) {
     core.split({ query }, order.id),
   ]);
   const refundDueCents = order.payment_status === "paid" ? Math.max(0, parts.cancelledCents - order.refunded_cents) : 0;
-  return { payments: rows.rows.map(out), invoice, refundDueCents };
+  return { payments: rows.rows.map(out), invoice, refundDueCents, paymentDetails: (await require("../../shared/settings").get("payments")).bank };
 }
 
 module.exports = { list, status, markPaid, refund, orderPayments };

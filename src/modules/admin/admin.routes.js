@@ -93,6 +93,7 @@ router.get("/audit", ownerOnly, audit.list);
 router.get("/audit/export", ownerOnly, audit.exportCsv);
 
 router.get("/settings", ownerOnly, settings.list);
+router.post("/settings/payments/till-image", ownerOnly, settings.tillImage);
 router.put("/settings/:key", ownerOnly, settings.update);
 
 module.exports = router;

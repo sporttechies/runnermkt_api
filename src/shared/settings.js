@@ -30,14 +30,14 @@ const DEFS = {
     default: {
       methods: { cod: true, mpesa: false, paystack: false, invoice: false },
       invoiceDueDays: 3,
-      bank: { bankName: "", accountName: "", accountNumber: "", branch: "", swift: "", paybill: "", paybillAccount: "", till: "", instructions: "" },
+      bank: { bankName: "", accountName: "", accountNumber: "", branch: "", swift: "", paybill: "", paybillAccount: "", till: "", tillImageUrl: "", instructions: "" },
     },
     schema: z.object({
       methods: z.object({ cod: z.boolean(), mpesa: z.boolean(), paystack: z.boolean(), invoice: z.boolean() }),
       invoiceDueDays: z.number().int().min(1).max(30),
       bank: z.object({
         bankName: z.string().trim().max(80), accountName: z.string().trim().max(80), accountNumber: z.string().trim().max(80), branch: z.string().trim().max(80), swift: z.string().trim().max(40),
-        paybill: z.string().trim().max(20), paybillAccount: z.string().trim().max(40), till: z.string().trim().max(20), instructions: z.string().trim().max(500),
+        paybill: z.string().trim().max(20), paybillAccount: z.string().trim().max(40), till: z.string().trim().max(20), tillImageUrl: z.string().trim().max(500).default(""), instructions: z.string().trim().max(500),
       }),
     }).refine((v) => Object.values(v.methods).some(Boolean), { message: "Keep at least one payment method switched on", path: ["methods"] }),
   },
