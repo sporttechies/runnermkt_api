@@ -23,7 +23,7 @@ async function loadPoint(id, db = { query }) {
   const p = (await db.query(`SELECT * FROM delivery_points WHERE id = $1 AND active`, [id])).rows[0];
   return p || null;
 }
-const pointOut = (p) => ({ id: p.id, name: p.name, type: p.type, feeCents: p.fee_cents, estimatedDays: p.estimated_days, description: p.description });
+const pointOut = (p) => ({ id: p.id, name: p.name, type: p.type, feeCents: p.fee_cents, estimatedDays: p.estimated_days, description: p.description, latitude: p.latitude == null ? null : Number(p.latitude), longitude: p.longitude == null ? null : Number(p.longitude) });
 
 /**
  * Looks up the live price and stock of every option in a cart. `db` can be a transaction client
@@ -86,7 +86,7 @@ const orderOut = (o, sellerOrders) => ({
   id: o.id, number: o.number, currency: o.currency, paymentMethod: o.payment_method, paymentStatus: o.payment_status, paidAt: o.paid_at, refundedCents: o.refunded_cents || 0, subtotalCents: o.subtotal_cents, shippingCents: o.shipping_cents, discountCents: o.discount_cents || 0, couponCode: o.coupon_code, guest: !o.customer_id, totalCents: o.total_cents,
   createdAt: o.created_at, note: o.note, contact: { name: o.contact_name, email: o.contact_email, phone: o.contact_phone },
   shipTo: { recipient: o.ship_recipient, phone: o.ship_phone, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, region: o.ship_region, postalCode: o.ship_postal_code, country: o.ship_country },
-  deliveryPoint: { id: o.delivery_point_id, name: o.delivery_point_name, type: o.delivery_point_type },
+  deliveryPoint: { id: o.delivery_point_id, name: o.delivery_point_name, type: o.delivery_point_type, latitude: o.delivery_point_lat == null ? null : Number(o.delivery_point_lat), longitude: o.delivery_point_lng == null ? null : Number(o.delivery_point_lng) },
   sellerOrders,
 });
 

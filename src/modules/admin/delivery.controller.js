@@ -11,10 +11,12 @@ const body = z.object({
   feeCents: z.number().int().min(0, "The fee can't be negative").max(100000000),
   estimatedDays: opt(40),
   description: opt(200),
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
   active: z.boolean().default(true),
   sortOrder: z.number().int().min(0).max(100000).default(0),
 });
-const out = (p, used = 0) => ({ id: p.id, name: p.name, type: p.type, feeCents: p.fee_cents, estimatedDays: p.estimated_days, description: p.description, active: p.active, sortOrder: p.sort_order, orders: used });
+const out = (p, used = 0) => ({ id: p.id, name: p.name, type: p.type, feeCents: p.fee_cents, estimatedDays: p.estimated_days, description: p.description, latitude: p.latitude == null ? null : Number(p.latitude), longitude: p.longitude == null ? null : Number(p.longitude), active: p.active, sortOrder: p.sort_order, orders: used });
 const dupe = (e) => { if (e.code === "23505") throw new HttpError(409, "A delivery point with that name already exists."); throw e; };
 
 const list = wrap(async (_req, res) => {
@@ -24,15 +26,15 @@ const list = wrap(async (_req, res) => {
 
 const create = wrap(async (req, res) => {
   const b = body.parse(req.body);
-  const r = (await query(`INSERT INTO delivery_points (name, type, fee_cents, estimated_days, description, active, sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-    [b.name, b.type, b.feeCents, b.estimatedDays ?? null, b.description ?? null, b.active, b.sortOrder]).catch(dupe)).rows[0];
+  const r = (await query(`INSERT INTO delivery_points (name, type, fee_cents, estimated_days, description, active, sort_order, latitude, longitude) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [b.name, b.type, b.feeCents, b.estimatedDays ?? null, b.description ?? null, b.active, b.sortOrder, b.latitude ?? null, b.longitude ?? null]).catch(dupe)).rows[0];
   res.status(201).json({ data: out(r) });
 });
 
 const update = wrap(async (req, res) => {
   const b = body.parse(req.body);
-  const r = (await query(`UPDATE delivery_points SET name=$2, type=$3, fee_cents=$4, estimated_days=$5, description=$6, active=$7, sort_order=$8, updated_at=now() WHERE id=$1 RETURNING *`,
-    [uuid(req.params.id), b.name, b.type, b.feeCents, b.estimatedDays ?? null, b.description ?? null, b.active, b.sortOrder]).catch(dupe)).rows[0];
+  const r = (await query(`UPDATE delivery_points SET name=$2, type=$3, fee_cents=$4, estimated_days=$5, description=$6, active=$7, sort_order=$8, latitude=$9, longitude=$10, updated_at=now() WHERE id=$1 RETURNING *`,
+    [uuid(req.params.id), b.name, b.type, b.feeCents, b.estimatedDays ?? null, b.description ?? null, b.active, b.sortOrder, b.latitude ?? null, b.longitude ?? null]).catch(dupe)).rows[0];
   if (!r) throw new HttpError(404, "Delivery point not found");
   res.json({ data: out(r) });
 });

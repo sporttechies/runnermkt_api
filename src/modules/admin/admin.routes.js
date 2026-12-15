@@ -15,6 +15,7 @@ const finance = require("./finance.controller");
 const eng = require("./engagement.controller");
 const pays = require("./payments.controller");
 const delivery = require("./delivery.controller");
+const riders = require("./riders.controller");
 const brands = require("./brands.controller");
 const custom = require("../custom/admin.controller");
 
@@ -58,6 +59,10 @@ router.get("/orders/:id", staffOnly, orders.get);
 router.post("/orders/:id/seller-orders/:sellerOrderId/cancel", staffOnly, orders.cancel);
 router.post("/orders/:id/seller-orders/:sellerOrderId/step", staffOnly, orders.step);
 router.post("/orders/:id/step", staffOnly, orders.stepAll);
+router.get("/riders", staffOnly, riders.list);
+router.post("/riders", staffOnly, riders.create);
+router.put("/riders/:id", staffOnly, riders.update);
+router.delete("/riders/:id", staffOnly, riders.remove);
 router.get("/delivery-points", staffOnly, delivery.list);
 router.post("/delivery-points", staffOnly, delivery.create);
 router.put("/delivery-points/:id", staffOnly, delivery.update);
