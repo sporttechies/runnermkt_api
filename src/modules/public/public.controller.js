@@ -83,7 +83,7 @@ const list = wrap(async (req, res) => {
 const safeLine = (l) => (l.gone && !l.name
   ? { variantId: l.variantId, quantity: l.quantity, gone: true }
   : { variantId: l.variantId, productId: l.productId, slug: l.slug, name: l.name, label: l.label, imageUrl: l.imageUrl, currency: l.currency, priceCents: l.priceCents, compareAtCents: l.compareAtCents,
-      seller: { id: l.seller.id, slug: l.seller.slug, name: l.seller.name }, gone: l.gone, available: l.available, quantity: l.quantity });
+      seller: { id: l.seller.id, slug: l.seller.slug, name: l.seller.name, verified: !!l.seller.verified }, gone: l.gone, available: l.available, quantity: l.quantity });
 const cart = wrap(async (req, res) => {
   const b = cartBody.parse(req.body);
   const lines = await loadLines(b.items);
